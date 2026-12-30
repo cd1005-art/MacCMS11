@@ -41,10 +41,6 @@ jobs:
             set -- $pair
             src="$1"
             target="ghcr.io/cd1005-art/$2"
-            if docker manifest inspect "$target" >/dev/null 2>&1; then
-              echo "skip ${target} (already exists)"
-              continue
-            fi
             echo "== copy ${src} -> ${target}"
             docker pull --platform linux/amd64 "$src"
             docker tag "$src" "$target"
