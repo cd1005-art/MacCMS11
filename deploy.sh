@@ -145,7 +145,7 @@ ensure_env() {
     chmod 600 "$tmp"
     mv "$tmp" "$ENV_FILE"
     say "已生成 $ENV_FILE（权限 600，已被 .gitignore 忽略，注意妥善备份）"
-  elif grep -q 'CHANGE_ME' "$ENV_FILE"; then
+  elif grep -v '^[[:space:]]*#' "$ENV_FILE" | grep -q 'CHANGE_ME'; then
     die ".env 里还有未替换的 CHANGE_ME。请先修改这些值；或删除 .env 后重新执行 ./deploy.sh init 自动生成密钥"
   fi
   sync_env
