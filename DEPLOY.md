@@ -30,7 +30,7 @@
    首页会自动跳到 **`/install`**，按网页引导设置管理员账号与口令，完成后进入 `/admin/` 登录。
 
 > 镜像包（`maccms11`、`maccms11-s3-init`、`maccms-base-mysql`、`maccms-base-valkey`、`maccms-base-rustfs`、
-> `maccms-base-alpine`、`maccms-base-meili`）均为 Public，匿名可拉。若某次拉取失败：先确认可见性（GitHub → 头像 → Your packages →
+> `maccms-base-alpine`、`maccms-base-meili`）均为 Public，匿名可拉（已实测 `ghcr.nju.edu.cn` 全部 200）。若某次拉取失败：先确认可见性（GitHub → 头像 → Your packages →
 > 对应包 → Package settings → Change visibility → Public），或在服务器 `docker login ghcr.io` 后重试；
 > 仍然失败时改用方式 B 在本地构建。
 
