@@ -46,6 +46,10 @@ sudo systemctl enable --now docker
 
 ## 快速开始
 
+> **注意**：下面这些是服务器 SSH 终端里执行的命令，不是 compose 内容。不要粘贴到宝塔「添加容器编排」的 compose 内容框里，
+> 那个输入框只接受 `compose.yaml` 的 YAML 内容，粘贴 `git clone` 等命令会报 YAML 解析错误；
+> 本方案还依赖同目录的 `deploy/` 文件、镜像构建流程以及 `deploy.sh` 生成的 `.env`，仅靠宝塔 UI 粘贴 YAML 无法完成安装。
+
 ```bash
 git clone git@github.com:cd1005-art/MacCMS11.git maccms11
 cd maccms11

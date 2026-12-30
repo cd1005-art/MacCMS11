@@ -4,7 +4,7 @@
 >
 > - **基线**：官方 [magicblack/maccms11](https://github.com/magicblack/maccms11) `v2026.1201.001`（导入提交 `05dae08`）。
 > - **开发范围**：仅新增 / 调整部署层与仓库文档，**不修改 MacCMS 11 的业务代码、数据库结构、主题插件与官方 `docker/` 脚本**。
-> - **Compose 安装方式**：见下方「二次开发修改内容」D1–D10 与 [DEPLOY.md](DEPLOY.md)。
+> - **Compose 安装方式**：见下方「二次开发修改内容」D1–D11 与 [DEPLOY.md](DEPLOY.md)。
 > - **后续更新约定**：以后每次二次开发修改（包括合并上游新版本后的适配改动），都必须在本节「二次开发修改内容」表中追加一行（编号顺延 D11、D12…）并同步 `DEPLOY.md`；本表始终等于本仓库相对上游的全部差异。
 >
 > **二次开发修改内容（全部）**
@@ -21,8 +21,11 @@
 > | D8 | 调整 | `.gitignore` 追加 `/.deploy/`（数据库备份与初始管理员凭证目录不入库） | `.gitignore` |
 > | D9 | 新增 | GitHub Actions 冒烟测试：每次推送自动校验 compose 配置、完整执行 `init`、检查 `/healthz` / 首页 / `/admin/` / `/robots.txt` / 宿主机端口隔离，并执行 `upgrade` | `.github/workflows/compose-smoke.yml` |
 > | D10 | 调整 | README 头部增加二次开发说明、全部修改内容与后续更新约定（即本节） | `README.md` |
+> | D11 | 调整 | 补充安装命令执行位置说明：必须在服务器 SSH 终端执行，不能粘贴到宝塔「添加容器编排」的 compose 内容框（依赖同目录 `deploy/`、镜像构建与 `deploy.sh` 生成的 `.env`，单独粘贴 YAML 无法启动） | `README.md`、`DEPLOY.md` |
 >
 > **Compose 快速安装（摘要，完整步骤见 [DEPLOY.md](DEPLOY.md)）**
+>
+> 以下命令在服务器 SSH 终端执行，**不是 compose 文件内容，不要粘贴到宝塔「添加容器编排」的 compose 内容框**（该框只接收 `compose.yaml` 的 YAML 内容），也不要在宝塔里另建同名编排项目；宝塔仅用于新建站点并把域名反向代理到 `http://127.0.0.1:8080`。
 >
 > ```bash
 > git clone https://github.com/cd1005-art/MacCMS11.git maccms11
@@ -38,6 +41,7 @@
 > | 版本 / 日期 | 对应提交 | 变更摘要 |
 > |---|---|---|
 > | `v2026.1201.001-deploy.1` / 2026-12-30 | `4ad434f` | 首次发布二次开发版：新增 D1–D10，基于官方 `v2026.1201.001`；GitHub Actions 冒烟测试通过 |
+> | 2026-12-30 | 见 main 最新提交 | 文档补充 D11：明确安装命令在 SSH 终端执行，不可粘贴到宝塔「添加容器编排」 |
 >
 > 以下为官方原始 README。
 
