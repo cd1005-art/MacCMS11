@@ -1,6 +1,8 @@
 name: compose-smoke
 
-# 每次推送/PR：校验 compose 配置 → ./deploy.sh init → 首页/后台/健康检查/S3/端口隔离 → ./deploy.sh upgrade
+# 每次推送/PR：校验 compose 配置 → 本地构建启动（compose.yaml + compose.override.yaml）→
+# 验证网页安装向导（/、/install、弱口令拒绝、成功创建管理员、/admin/、runtime/install.lock、端口隔离）→
+# 验证 ./deploy.sh upgrade 与 auto 安装模式。
 on:
   push:
     branches: [main]
@@ -23,57 +25,96 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Compose config check
+      - name: Config check
         run: |
           set -eux
-          bash -n deploy.sh deploy/bin/bootstrap.sh deploy/bin/export-build.sh
-          bash deploy.sh env
+          bash -n deploy.sh deploy/bin/bootstrap.sh
+          # 不提供 .env 时全部走默认值，配置也必须合法
           docker compose config -q
-          grep -q '^DB_HOST=mysql$' .env
-          grep -q '^CACHE_HOST=valkey$' .env
+          cp .env.example .env
+          docker compose config -q
+          # 确认 compose.override.yaml 在源码目录自动合并了 build 配置
+          docker compose config | grep -q 'dockerfile: Dockerfile'
 
-      - name: Init stack
+      - name: Build and start
         run: |
           set -o pipefail
-          ./deploy.sh init 2>&1 | tee /tmp/init.log
+          docker compose up -d --build 2>&1 | tee /tmp/up.log
 
-      - name: Smoke test
+      - name: Wait for app healthy
+        run: |
+          for i in $(seq 1 60); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/healthz || true)
+            if [ "$code" = "200" ]; then exit 0; fi
+            sleep 3
+          done
+          docker compose ps -a || true
+          docker compose logs --no-color --tail 80 || true
+          exit 1
+
+      - name: Web install flow
         run: |
           set -eux
-          curl -fsS http://127.0.0.1:8080/healthz
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/)" = "302"
+          curl -sI http://127.0.0.1:8080/ | grep -qi '^location: /install'
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/admin/)" = "302"
+          curl -fsS http://127.0.0.1:8080/install | grep -q '首次安装'
+          # 弱口令应被拒绝并停留在表单页
+          curl -fsS -X POST -d 'admin_name=admin&admin_pass=123&admin_pass_confirm=123' http://127.0.0.1:8080/install | grep -q '首次安装'
+          # 正常创建管理员
+          curl -fsS -X POST -d 'admin_name=admin&admin_pass=Admin12345&admin_pass_confirm=Admin12345' http://127.0.0.1:8080/install | grep -q '安装完成'
           curl -fsS http://127.0.0.1:8080/ | grep -qi '<html'
           curl -fsS http://127.0.0.1:8080/admin/ | grep -q '/admin/assets/'
-          curl -fsS http://127.0.0.1:8080/robots.txt | head -5
-          test -s .deploy/initial-admin.txt
-          test -f vendor/autoload.php
-          test -f public/admin/index.html
-          test -f VERSION
-          # 数据库、缓存、对象存储端口不得出现在宿主机监听列表
+          # 已安装后 /install 302 到后台，锁文件落在 runtime 卷
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/install)" = "302"
+          docker compose exec -T app test -f /srv/cmsai/runtime/install.lock
+          count=$(docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot -N -B -e "SELECT COUNT(*) FROM admin" "$MYSQL_DATABASE"' | tr -d '[:space:]')
+          test "$count" = "1"
+
+      - name: Port isolation
+        run: |
+          set -eux
           if ss -ltn | grep -Eq ':(3306|6379|7700|9000|9001)\b'; then
-            echo "基础服务端口不应暴露到宿主机" >&2
             ss -ltn
             exit 1
           fi
-          docker compose ps
 
       - name: Upgrade idempotency
-        run: ./deploy.sh upgrade
-
-      - name: Post-upgrade check
         run: |
           set -eux
+          ./deploy.sh upgrade
           curl -fsS http://127.0.0.1:8080/healthz
-          curl -fsS http://127.0.0.1:8080/admin/ | grep -q '/admin/assets/'
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/)" = "200"
           ls -1 .deploy/backups/*.sql.gz | grep -q .
+          count=$(docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot -N -B -e "SELECT COUNT(*) FROM admin" "$MYSQL_DATABASE"' | tr -d '[:space:]')
+          test "$count" = "1"
+
+      - name: Auto install mode
+        run: |
+          set -eux
+          docker compose down -v
+          sed -i 's/^INSTALL_MODE=web/INSTALL_MODE=auto/' .env
+          sed -i 's/^ADMIN_PASSWORD=$/ADMIN_PASSWORD=AutoPass12345/' .env
+          docker compose up -d
+          for i in $(seq 1 60); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/healthz || true)
+            if [ "$code" = "200" ]; then break; fi
+            sleep 3
+          done
+          curl -fsS http://127.0.0.1:8080/healthz
+          # auto 模式已建管理员：首页直接 200，不再跳 /install
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/)" = "200"
+          curl -fsS http://127.0.0.1:8080/admin/ | grep -q '/admin/assets/'
+          count=$(docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot -N -B -e "SELECT COUNT(*) FROM admin" "$MYSQL_DATABASE"' | tr -d '[:space:]')
+          test "$count" = "1"
 
       - name: Dump diagnostics on failure
         if: failure()
         run: |
           docker compose ps -a || true
           docker compose logs --no-color --tail 60 || true
-          if [ -f /tmp/init.log ]; then
-            tail -n 25 /tmp/init.log | while IFS= read -r line; do
+          if [ -f /tmp/up.log ]; then
+            tail -n 20 /tmp/up.log | while IFS= read -r line; do
               echo "::error::${line}"
             done
           fi
-          test -f .deploy/initial-admin.txt && sed -n '1p' .deploy/initial-admin.txt || true

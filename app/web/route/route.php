@@ -26,6 +26,11 @@ Route::get('rss/:map/:variant', 'Rss/index')->pattern(['map' => '[A-Za-z0-9_-]{1
 // 解耦。不查库、不走 `ThemeRenderer`，见 `app\web\controller\Healthz`。
 Route::get('healthz', 'Healthz/index')->completeMatch();
 
+// 二次开发（Compose 部署）：首次安装网页引导。未安装时 InstallGate 把前台访问导向 /install；
+// 控制器内部以 admin 表是否有记录判定是否已安装，已安装时 /install 直接 302 到 /admin/。
+Route::get('install', 'Install/index')->completeMatch();
+Route::post('install', 'Install/save')->completeMatch();
+
 // 主题设计预览：草稿 PB 组件等包根静态文件（令牌与 ThemePreviewResolve 同口径）
 Route::get('td-pkg-asset/:dir/<relpath>', 'ThemePackAsset/serve')
     ->pattern(['dir' => '[A-Za-z0-9_-]{1,60}', 'relpath' => '.+'])

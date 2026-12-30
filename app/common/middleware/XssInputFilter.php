@@ -69,6 +69,9 @@ final class XssInputFilter
     /** 固定不清洗的 admin 应用精确 pathinfo（剥掉应用名前缀、去掉两端斜杠后的形式）。 */
     private const ADMIN_EXEMPT_PATHS = ['database/sql'];
 
+    /** 二次开发：首次安装页面的精确 pathinfo，口令字段按原样交给 PasswordPolicy 校验。 */
+    private const WEB_EXEMPT_PATHS = ['install'];
+
     /** api 应用支付回调的 pathinfo（同 `trade/pay/notify/:driver` 路由的 pattern）。 */
     private const API_PAY_NOTIFY_PATTERN = '#^trade/pay/notify/[a-z]{1,20}$#';
 
@@ -93,6 +96,11 @@ final class XssInputFilter
         }
 
         if ($appName === 'admin' && in_array(trim((string) $request->pathinfo(), '/'), self::ADMIN_EXEMPT_PATHS, true)) {
+            return $next($request);
+        }
+
+        // 二次开发：/install 是后台创建前唯一的免鉴权表单入口，清洗规则会改动口令里的符号，这里原样放行。
+        if ($appName === 'web' && in_array(trim((string) $request->pathinfo(), '/'), self::WEB_EXEMPT_PATHS, true)) {
             return $next($request);
         }
 

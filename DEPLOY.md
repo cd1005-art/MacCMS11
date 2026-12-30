@@ -1,91 +1,62 @@
 # MacCMS 11 Docker Compose 部署说明（二次开发版）
 
-本仓库基于官方 MacCMS 11 `v2026.1201.001`（[magicblack/maccms11](https://github.com/magicblack/maccms11)），
-**只新增部署层文件，不修改 MacCMS 11 的业务代码与原有目录结构**：
+本仓库基于官方 MacCMS 11 `v2026.1201.001`，二次开发目标是**让安装变成标准的 Docker Compose 方式**：
+镜像自带完整可运行代码，Compose 负责启动全部服务并自动建表，打开站点通过网页引导（`/install`）创建管理员。
 
-| 新增文件 | 作用 |
-|---|---|
-| `compose.yaml` | 根目录 Compose 编排：MySQL 8.4、Valkey 8、RustFS、可选 Meilisearch、一次性初始化任务、FrankenPHP 网站与 5 个后台进程 |
-| `deploy.sh` | 安装 / 启动 / 升级 / 备份 / 状态脚本 |
-| `deploy/Dockerfile` | 多阶段构建：后台前端（admin-ui）、Composer 依赖、FrankenPHP 运行时 |
-| `deploy/frankenphp/` | 纯 HTTP 的 Caddy 配置（TLS 交给宿主机 Nginx / 宝塔） |
-| `deploy/mysql/`、`deploy/valkey/` | 仅容器网络内监听的数据库与缓存配置 |
-| `deploy/s3-init/Dockerfile`、`deploy/bin/` | 对象存储初始化镜像、bootstrap 与构建产物同步脚本 |
-| `.github/workflows/compose-smoke.yml` | 每次推送自动执行构建 + 启动 + 健康检查的冒烟测试 |
+## 两种等价安装方式
 
-## 与官方安装方式的区别
-
-| 项目 | 官方方案 | 本方案 |
+| 方式 | 适合场景 | 是否需要服务器上有源码 |
 |---|---|---|
-| 网络 | 全部容器 `network_mode: host`，依赖宿主机端口空闲 | 独立 bridge 网络，**不占用宿主机 3306 / 6379 / 7700 / 9000**，可与宝塔里其他版本的数据库站点共存 |
-| 端口 | 占用 80 / 443 并自动申请 HTTPS 证书 | 只发布网站端口，默认 `127.0.0.1:8080`；TLS 由宝塔站点或宿主机 Nginx 反向代理终止 |
-| 入口 | `docker/install.sh --domain ... --email ...`，要求域名、邮箱、80 端口可达 | `./deploy.sh init`，无需域名与邮箱；有域名后在宝塔站点里配置反向代理即可 |
-| 首次管理员 | 安装脚本末尾输出一次随机口令 | 容器 `bootstrap` 自动建表并创建管理员，口令输出在 `bootstrap` 日志并由 `deploy.sh` 保存到 `.deploy/initial-admin.txt` |
-| 系统 | README 以 Ubuntu / Debian 为例 | 适配 CentOS Stream 9 x86_64（Docker Engine + compose 插件） |
+| A. 宝塔「添加容器编排」 | 习惯宝塔面板操作 | 不需要（拉取 GHCR 预构建镜像） |
+| B. 克隆源码本地构建 | 想自己构建镜像 / 改代码 | 需要 `git clone` |
 
-> 说明：MacCMS 11 上游本身没有网页安装向导，安装动作是 `php think migrate:run` + `php think admin:create`。
-> 本方案把这两步交给 `bootstrap` 容器自动完成，避免手工敲命令；业务代码与数据表结构保持原样。
+两种方式使用同一份 `compose.yaml`、同一组数据卷名与初始化逻辑，选一种即可，不要同时建两套。
 
-## 前提条件
+### 方式 A：宝塔「添加容器编排」（零构建）
 
-- CentOS Stream 9 x86_64，建议 **4 GB 内存 / 2 核 / 20 GB 可用磁盘**（内存低于 4 GB 时脚本会告警）。
-- 已安装 Docker Engine 与 `docker compose` 插件（v2）。未安装时：
+1. 打开 宝塔面板 → Docker → 容器编排 → 添加容器编排。
+2. **compose 内容**：把本仓库 `compose.yaml` 的**完整内容**粘贴进去（不是安装命令，不是 README）。
+3. **.env 内容**：把 `.env.example` 的完整内容粘贴进去；按需修改 `SITE_URL`、`HTTP_PORT`、密钥等（全部有默认值，可直接用）。
+4. 点击确定。面板会执行 `docker compose up -d` 拉取 `ghcr.io/cd1005-art/maccms11:latest` 与
+   `ghcr.io/cd1005-art/maccms11-s3-init:latest`，首次启动约 1–3 分钟（下载镜像 + 建表）。
+5. 在服务器上验证：`curl -I http://127.0.0.1:8080/healthz` 返回 200。
+6. 打开站点（或在宝塔新建站点把域名反向代理到 `http://127.0.0.1:8080` 后访问域名），
+   首页会自动跳到 **`/install`**，按网页引导设置管理员账号与口令，完成后进入 `/admin/` 登录。
 
-```bash
-sudo dnf install -y dnf-plugins-core
-sudo dnf config-manager --add-repo https://download.docker.com/linux/centos/docker-ce.repo
-# 国内服务器若访问慢，可把上面地址换成阿里云镜像：
-#   https://mirrors.aliyun.com/docker-ce/linux/centos/docker-ce.repo
-sudo dnf install -y docker-ce docker-ce-cli containerd.io docker-compose-plugin
-sudo systemctl enable --now docker
-```
+> 镜像仓库为 `ghcr.io`，若面板拉取失败：先确认镜像包可见性为 Public（GitHub → 头像 → Your packages →
+> maccms11 → Package settings → Change visibility → Public）；或在服务器执行
+> `docker login ghcr.io` 后重试；国内服务器拉取 GHCR 慢时，优先改用方式 B 在本地构建。
 
-- 国内服务器拉取 Docker Hub 镜像慢时，配置 `/etc/docker/daemon.json` 的 `registry-mirrors` 后执行 `systemctl restart docker`。
-- 首次构建会下载基础镜像并执行 `pnpm install`、`composer install`，耗时约 5–15 分钟，取决于网络。
-  构建源默认走国内镜像，可在 `.env` 或命令行覆盖：`NPM_REGISTRY`、`COMPOSER_MIRROR`、`PIP_INDEX_URL`。
-
-## 快速开始
-
-> **注意**：下面这些是服务器 SSH 终端里执行的命令，不是 compose 内容。不要粘贴到宝塔「添加容器编排」的 compose 内容框里，
-> 那个输入框只接受 `compose.yaml` 的 YAML 内容，粘贴 `git clone` 等命令会报 YAML 解析错误；
-> 本方案还依赖同目录的 `deploy/` 文件、镜像构建流程以及 `deploy.sh` 生成的 `.env`，仅靠宝塔 UI 粘贴 YAML 无法完成安装。
+### 方式 B：克隆源码，本地构建（一条 compose 命令）
 
 ```bash
-git clone git@github.com:cd1005-art/MacCMS11.git maccms11
+git clone https://github.com/cd1005-art/MacCMS11.git maccms11
 cd maccms11
-sudo ./deploy.sh init
+cp .env.example .env          # 可选：不建 .env 也能用默认值启动
+docker compose up -d --build  # 同目录的 compose.override.yaml 会自动合并，为 app / s3-init 加上 build 配置
 ```
 
-脚本依次完成：
+首次构建需要下载基础镜像并构建后台前端（约 5–15 分钟）。完成后同样打开 `http://127.0.0.1:8080/`，
+自动进入 `/install` 完成安装。
 
-1. 首次生成 `.env`（权限 600，含随机数据库密码、对象存储密钥、Meilisearch 密钥）；
-2. `docker compose build` 构建应用镜像（后台前端 + Composer 依赖 + PHP 扩展）；
-3. `builder` 把 `vendor/`、`public/admin/`、Twig 预编译缓存、契约文件、`VERSION`、`integrity-manifest.json` 同步回源码目录；
-4. `docker compose up -d` 启动 MySQL、Valkey、RustFS、初始化对象存储（建 bucket 与应用账号）、建表建管理员、启动网站与后台进程；
-5. 等待健康检查通过，并输出后台账号与初始口令（同时写入 `.deploy/initial-admin.txt`）。
+### 安装后各做什么
 
-完成后默认访问 `http://127.0.0.1:8080/`（仅本机可访问），后台 `http://127.0.0.1:8080/admin/`。
-服务器上可用 `curl -I http://127.0.0.1:8080/healthz` 验证。
+`bootstrap` 容器在每次启动时自动执行（幂等）：
 
-日常命令：
+- `php think migrate:run`：建表 / 执行待跑迁移；
+- `php think plugin:migrate`：内置插件补迁移；
+- `php think clear`、`config:cache-bump`、`cache:bump-shapes`：清缓存并刷新配置版本；
+- 按 `INSTALL_MODE` 处理管理员：
+  - `web`（默认）：不创建，浏览器访问站点时由 `InstallGate` 中间件导向 `/install` 网页安装向导；
+  - `auto`：用 `ADMIN_USER` + `ADMIN_PASSWORD` 自动创建（`ADMIN_PASSWORD` 留空则随机生成并打印在
+    `docker compose logs bootstrap` 的「自动生成的口令」一行）；若创建失败会退回 `web` 模式。
 
-| 命令 | 作用 |
-|---|---|
-| `./deploy.sh up` | 修改 `.env` 后重新构建、同步产物并启动（幂等） |
-| `./deploy.sh upgrade` | 升级：备份数据库 → 重建镜像与产物 → 迁移 → 清缓存 → 重启 |
-| `./deploy.sh status` | 查看容器状态与 `/healthz` |
-| `./deploy.sh logs app` | 查看某个服务日志（`app`、`bootstrap`、`mysql` 等） |
-| `./deploy.sh backup` | 备份数据库到 `.deploy/backups/`（保留最近 7 份） |
-| `./deploy.sh password` | 再次查看初始管理员账号与口令 |
-| `./deploy.sh stop` | 停止并移除容器（保留数据卷） |
+## 配合宝塔站点使用（HTTPS）
 
-## 配合宝塔站点使用（推荐）
+容器默认只发布 `127.0.0.1:8080`，不申请证书；TLS 交给宝塔站点：
 
-容器默认只监听 `127.0.0.1:8080`，由宝塔里的 Nginx 站点对外提供 80 / 443：
-
-1. 宝塔新建站点（纯静态或任意 PHP 站点均可，PHP 版本随意），绑定你的域名并申请 SSL 证书。
-2. 站点设置 → 反向代理 → 添加反向代理，目标 URL 填 `http://127.0.0.1:8080`，发送域名填 `$host`。
-   对应的 Nginx 片段等价于：
+1. 宝塔新建站点（纯静态或任意 PHP 站点均可），绑定域名并申请 SSL 证书。
+2. 站点设置 → 反向代理 → 目标 URL 填 `http://127.0.0.1:8080`，发送域名填 `$host`。等价 Nginx 片段：
 
 ```nginx
 location / {
@@ -100,89 +71,118 @@ location / {
 }
 ```
 
-3. 修改 `.env` 里的 `SITE_URL` 为实际访问地址（例如 `https://movie.example.com`），再执行：
+3. 修改 `.env` 的 `SITE_URL=https://movie.example.com`（不要以 `/` 结尾），重新应用编排
+   （宝塔里保存/重建，或 `docker compose up -d`）。
+   应用会用它自动生成上传文件地址 `<SITE_URL>/storage`（`config/filesystem.php` 已做派生，无需再配 `FILESYSTEM_S3_URL`）。
 
-```bash
-./deploy.sh up
-```
-
-`FILESYSTEM_S3_URL` 会随 `SITE_URL` 自动刷新为 `<站点地址>/storage`。
-`TRUSTED_PROXIES` 默认是 `127.0.0.1,172.16.0.0/12`，覆盖宝塔 Nginx 回源到容器时 Docker 网桥网关的地址，
-用于正确获取访客真实 IP；如果前面还有 CDN，请把 CDN 回源网段追加进去（逗号分隔）。
+`TRUSTED_PROXIES` 默认 `127.0.0.1,172.16.0.0/12`，覆盖宝塔 Nginx 回源到容器的 Docker 网桥网关地址，
+保证访客真实 IP 传递；前面还有 CDN 时把 CDN 回源网段追加进去（逗号分隔）。
 
 ## 不经过宝塔直接暴露 HTTP 端口
 
-```bash
-# .env
+修改 `.env`：
+
+```ini
 BIND_ADDR=0.0.0.0
 HTTP_PORT=8080
 SITE_URL=http://服务器公网IP:8080
-TRUSTED_PROXIES=          # 直连无反向代理时可留空，但建议保留回环与 Docker 网段
 ```
 
-然后执行 `./deploy.sh up`，并在 firewalld / 云安全组放行 `8080/tcp`。正式站点仍建议使用域名 + HTTPS。
+重新应用编排，并在 firewalld / 云安全组放行 `8080/tcp`。正式站点仍建议域名 + HTTPS。
 
-## 配置与数据位置
+## 启用可选搜索 Meilisearch
+
+在 `.env` 中取消 `# COMPOSE_PROFILES=search` 的注释并重新应用编排（`docker compose up -d`）。
+不启用时应用自动降级为 MySQL 搜索。
+
+## 配置、数据与备份
 
 | 内容 | 位置 |
 |---|---|
-| 应用配置 + Compose 变量 | 根目录 `.env`（`deploy.sh` 生成，已被 gitignore，需与备份一起保存） |
-| 数据库、Valkey、RustFS、Meili 数据 | Docker 命名卷：`maccms11_mysql_data`、`maccms11_valkey_data`、`maccms11_rustfs_data`、`maccms11_meili_data` |
-| 数据库备份、初始管理员口令 | `.deploy/backups/`、`.deploy/initial-admin.txt`（已被 gitignore） |
-| 源码目录内的构建产物 | `vendor/`、`public/admin/`、`app/common/resource/twig-cache/`、`app/common/resource/contracts/`、`VERSION`、`integrity-manifest.json`（均已 gitignore，由 `deploy.sh` 同步） |
-
-`.env` 只应该通过 `deploy.sh env/up` 刷新派生项（`DB_*`、`CACHE_HOST`、`FILESYSTEM_S3_*` 等）；
-只修改自己关心的项（`SITE_URL`、`ADMIN_USER`、密码、`COMPOSE_PROFILES` 等）即可。
-
-启用可选搜索 Meilisearch：在 `.env` 中取消 `# COMPOSE_PROFILES=search` 的注释，执行 `./deploy.sh up`。
-未启用时应用自动降级为 MySQL 搜索，不影响前台使用。
-
-## 备份与恢复
+| Compose 与初始化参数 | 根目录 `.env`（参考 `.env.example`，已被 gitignore） |
+| 数据库、Valkey、RustFS、Meili、runtime | 命名卷 `maccms11_mysql_data`、`maccms11_valkey_data`、`maccms11_rustfs_data`、`maccms11_meili_data`、`maccms11_app_runtime` |
+| 数据库备份 | `.deploy/backups/`（`./deploy.sh backup`，保留最近 7 份） |
 
 ```bash
-# 备份数据库（写入 .deploy/backups/maccms11-db-时间.sql.gz）
+# 备份 / 恢复
 ./deploy.sh backup
-
-# 恢复数据库：先停掉写流量的进程，再导入
 docker compose stop app queue queue-ai-member queue-db queue-data scheduler
 gunzip -c .deploy/backups/maccms11-db-XXXX.sql.gz | docker compose exec -T mysql \
   sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot "$MYSQL_DATABASE"'
 docker compose start app queue queue-ai-member queue-db queue-data scheduler
 
-# 备份对象存储卷（上传的图片、视频等）
+# 备份对象存储卷
 docker run --rm -v maccms11_rustfs_data:/data -v "$PWD/.deploy/backups:/backup" alpine \
   tar czf /backup/rustfs-$(date +%Y%m%d).tgz -C /data .
 ```
 
+修改 `.env` 中的数据库/对象存储密钥只对首次初始化有效（已有数据卷不会再按新 .env 改密码）；
+需要更换请先备份并清空对应数据卷重装。
+
+## 维护脚本（可选）
+
+不装脚本也能用原生 compose 命令；`deploy.sh` 只是常用操作封装：
+
+| 命令 | 作用 |
+|---|---|
+| `./deploy.sh init` | 准备 `.env` → `docker compose up -d --build` → 等待就绪并输出访问信息 |
+| `./deploy.sh up` | `docker compose up -d`（不重建镜像） |
+| `./deploy.sh upgrade` | 备份数据库 → `docker compose up -d --build`（bootstrap 自动迁移）→ 健康检查 |
+| `./deploy.sh status` | 容器状态 + `/healthz` |
+| `./deploy.sh logs app` | 查看某个服务日志（`app`、`bootstrap`、`mysql` 等） |
+| `./deploy.sh backup` | 备份数据库到 `.deploy/backups/` |
+| `./deploy.sh stop` | `docker compose down`（保留数据卷） |
+
 ## 升级
 
-```bash
-./deploy.sh upgrade
-```
+- **方式 B（克隆源码）**：`git pull` 后执行 `docker compose up -d --build`（或 `./deploy.sh upgrade`）。
+  bootstrap 容器随新镜像重建并自动迁移，管理员与数据保留。
+- **方式 A（宝塔编排，GHCR 镜像）**：每次推送 main 时 `publish-image` 工作流会自动发布新的 `:latest` 镜像；
+  升级时在服务器/面板重新拉取并重建：`docker compose pull && docker compose up -d`（宝塔里点「重建/更新」）。
+  需要固定版本时把 `.env` 的 `MACCMS_IMAGE` 改为带短提交号的标签，例如 `ghcr.io/cd1005-art/maccms11:6e5635f`。
+- 同步上游新版本：合并 `upstream`（magicblack/maccms11）后按上面方式重新构建/发布即可；
+  本仓库与上游的差异清单维护在 `README.md` 头部。
 
-升级会：备份数据库 → 重建镜像并同步构建产物 → `bootstrap` 执行 `migrate:run` / `plugin:migrate` →
-重建网站与后台进程容器 → `think clear`、`config:cache-bump`、`cache:bump-shapes` → 健康检查。
+## 首次安装与管理员相关
 
-同步上游新版本时，把上游代码合并进本仓库后再执行 `upgrade`：
+- **网页安装向导**：`/install`（GET 表单 / POST 提交）。仅在 `admin` 表为空时可用；创建成功后写
+  `runtime/install.lock`，同时写入官方审计记录（复用 `AdminBootstrapService::createSuperAdmin`，
+  账号规则 3-32 位字母数字下划线，口令 8-72 位且同时包含字母和数字）。
+- **忘记口令 / 新增管理员**：`docker compose exec app php /srv/cmsai/think admin:create admin2 --generate`
+  （随机口令只输出一次）。
+- **重置安装**：`docker compose down -v` 会删除全部数据卷（含数据库与 `runtime/install.lock`），
+  再次 `up` 后重新进入 `/install`。若只重置了数据库而没删 runtime 卷，可执行
+  `docker compose exec app rm -f /srv/cmsai/runtime/install.lock` 后访问 `/install`。
 
-```bash
-git remote add upstream https://github.com/magicblack/maccms11.git   # 仅首次
-git fetch upstream --tags
-git merge --allow-unrelated-histories <上游 tag 或 commit>
-./deploy.sh upgrade
-```
+## 源码层改动说明
 
-本仓库只新增部署层文件，正常情况下与上游只有 `.example.env` 末尾追加段、`README.md` 顶部说明、`.gitignore` 末尾一行可能冲突。
-如果上游新增了 `.example.env` 的配置项，`sync_env` 不会覆盖你手写的值，但请检查 `DEPLOY.md` 是否需要同步调整。
+除部署文件外，为了让「纯 Compose + 网页引导」成立，对源码做了以下最小改动（均已在 README 修改清单登记）：
+
+| 文件 | 改动 |
+|---|---|
+| `config/filesystem.php` | `FILESYSTEM_S3_URL` 未显式设置时由 `SITE_URL` 派生 `<SITE_URL>/storage` |
+| `app/web/controller/Install.php`（新增） | 首次安装网页引导：表单渲染、校验、调用 `AdminBootstrapService` 创建超级管理员、写锁文件 |
+| `app/web/route/route.php` | 注册 `GET/POST /install` |
+| `app/common/middleware/InstallGate.php`（新增） | 未安装时前台请求 302 到 `/install`（锁文件快路径 + admin 表兜底） |
+| `app/admin/middleware/InstallGate.php`（新增） | 未安装时后台入口 302 到 `/install`，后台接口返回 503 |
+| `app/web/middleware.php`、`app/admin/middleware.php` | 挂载上述两个门卫中间件 |
+| `app/common/middleware/XssInputFilter.php` | `/install` 精确路径免清洗，口令按原样校验（同 `database/sql`、支付回调的既有豁免做法） |
+| `deploy/php/zz-env.ini` | `variables_order = "EGPCS"`：让 ThinkPHP `Env` 直接读取容器环境变量，不再依赖容器内 `.env` 文件 |
+| `deploy/bin/bootstrap.sh` | 初始化任务：迁移、插件迁移、清缓存、按 `INSTALL_MODE` 自动创建管理员 |
 
 ## 常见问题
 
-- **后台口令丢失**：`./deploy.sh password` 查看 `.deploy/initial-admin.txt`；仍找不到时新建一个管理员：
-  `docker compose exec app php /srv/cmsai/think admin:create admin2 --generate`。
-- **端口 8080 被占用**：修改 `.env` 的 `HTTP_PORT` 后 `./deploy.sh up`；若走宝塔反代，同步修改反代目标端口。
-- **拉取镜像超时**：配置 Docker 镜像加速源后重试；构建依赖慢可设置 `NPM_REGISTRY` / `COMPOSER_MIRROR`。
-- **首次构建失败**：`docker compose logs` 查看具体阶段；构建上下文排除了 `.env`、`.git`、`.deploy`、`runtime`、`vendor` 等目录。
-- **SELinux**：挂载已带 `:z` 标签；如仍有权限报错，可执行 `getenforce` 确认策略，或在宝塔环境中保持默认的 permissive 状态。
-- **只有部分容器启动**：`./deploy.sh status` 与 `./deploy.sh logs <服务名>`；`bootstrap`、`s3-init`、`rustfs-perms` 是一次性任务，退出码 0 属正常。
-- **主题与插件**：`kanju`、`lulu` 主题必须同时启用配套插件（`kanjutheme`、`lulutheme`）；v10 的模板与插件不能直接用于 v11。
-- **不占用宿主机数据库**：容器只发布网站端口；MySQL 8.4 / Valkey / RustFS / Meili 仅在本项目 Docker 网络内可达，不会与宝塔里的其他版本数据库冲突。
+- **宝塔粘贴 compose 报 YAML 解析错误**：确认粘贴的是 `compose.yaml` 的完整 YAML，不是 `git clone` 等命令；
+  `.env 内容`粘贴 `.env.example` 的内容（标准 `KEY=VALUE` 格式）。
+- **无法拉取 GHCR 镜像**：确认 GitHub Packages 中 `maccms11`、`maccms11-s3-init` 可见性为 Public，
+  或改用方式 B 本地构建。
+- **打开首页一直跳 /install**：这是未安装的正常表现；提交表单提示错误时按提示修正（口令需 8-72 位且含字母和数字）；
+  若 `bootstrap` 失败（`docker compose logs bootstrap`、`./deploy.sh logs app`）。
+- **想零访问自动安装**：`.env` 设 `INSTALL_MODE=auto`、`ADMIN_USER=admin`、`ADMIN_PASSWORD=你的强口令`，
+  清空数据卷后重新 `up`（或首次启动前设置）。
+- **端口 8080 被占用**：改 `.env` 的 `HTTP_PORT` 后重新应用编排；宝塔反代目标端口同步修改。
+- **Docker Hub 拉基础镜像慢**：配置 `/etc/docker/daemon.json` 的 `registry-mirrors` 后 `systemctl restart docker`；
+  方式 B 构建依赖默认走国内镜像，可在 `.env` 覆盖 `NPM_REGISTRY` / `COMPOSER_MIRROR` / `PIP_INDEX_URL`。
+- **SELinux**：方式 B 使用命名卷无宿主机目录挂载，不涉及 `:z` 标签；如仍异常可检查 `getenforce`。
+- **主题与插件**：`kanju`、`lulu` 主题需同时启用 `kanjutheme`、`lulutheme` 插件；v10 的模板与插件不能直接用于 v11。
+- **不占用宿主机数据库**：容器只发布网站端口；MySQL 8.4 / Valkey / RustFS / Meili 仅在本项目 Docker 网络内可达。

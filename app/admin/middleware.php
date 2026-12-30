@@ -13,6 +13,8 @@ declare(strict_types=1);
 return [
     // ：访问日志要包住应用分组里短路/抛出的响应，必须排第一（见 AccessLogSampler 类文档）
     \app\common\middleware\AccessLogSampler::class,
+    // 二次开发（Compose 部署）：未安装时后台入口与接口导向 /install（或返回 503），避免打开无法登录的后台页面。
+    \app\admin\middleware\InstallGate::class,
     \app\common\util\LangResolver::class,
     \app\admin\middleware\AdminAuditLogger::class,
     // 阶段 19A「维护模式、安全响应头 / CSP、XSS 输入过滤接线」新增。不挂

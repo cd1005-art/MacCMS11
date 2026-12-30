@@ -22,7 +22,9 @@ return [
             'endpoint'                => env('filesystem.s3_endpoint', ''),
             // MinIO 必须开路径风格寻址，否则会走 bucket.host 形式的域名
             'use_path_style_endpoint' => (bool) env('filesystem.s3_path_style', true),
-            'url'                     => env('filesystem.s3_url', ''),
+            // 二次开发（Compose 部署）：FILESYSTEM_S3_URL 未显式配置时，用 SITE_URL 派生
+            // <SITE_URL>/storage，避免 compose 里为同一地址维护两个变量、漏配或带尾斜杠。
+            'url'                     => env('filesystem.s3_url', '') ?: (env('SITE_URL', '') !== '' ? rtrim((string) env('SITE_URL'), '/') . '/storage' : ''),
             'read_timeout'            => (float) env('filesystem.s3_read_timeout', 15),
             'stall_timeout'           => env('filesystem.s3_stall_timeout', 5),
             // AWS 新建 bucket 默认禁用 ACL（BucketOwnerEnforced）时，对象级

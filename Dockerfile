@@ -1,12 +1,14 @@
+# syntax=docker/dockerfile:1
 # MacCMS 11 应用镜像（二次开发版 Compose 部署专用）。
 #
 # 多阶段构建：
 #   admin-ui  node:22 构建后台单页应用到 public/admin
 #   vendor    php-base + composer 安装生产依赖（无 dev 依赖）
-#   app       FrankenPHP + 完整代码，外加 Caddyfile、php.ini、bootstrap 脚本
+#   app       FrankenPHP + 完整可运行代码（vendor / public/admin / Twig 预编译缓存 /
+#             契约文件 / 版本号 / 完整性清单全部在镜像内），外加 Caddyfile、php.ini、bootstrap 脚本
 #
-# 镜像内 /srv/cmsai 只是「构建产物的来源」；运行时 compose 把源码目录挂载到 /srv/cmsai，
-# vendor / public/admin / twig-cache 由 deploy.sh 调用 builder 服务同步回源码目录。
+# 运行时不再挂载宿主机源码目录：代码在镜像里，只有 /srv/cmsai/runtime 用命名卷持久化，
+# 上传文件存对象存储（RustFS），与官方「无状态节点」设计一致。
 ARG PHP_IMAGE=dunglas/frankenphp:php8.3
 ARG NODE_IMAGE=node:22-bookworm
 
@@ -46,6 +48,7 @@ RUN if [ -n "$COMPOSER_MIRROR" ]; then composer config -g repo.packagist compose
 # ------------------------------------------------------------------ 运行时
 FROM php-base AS app
 ARG BUILD_VERSION=dev
+ENV APP_VERSION=${BUILD_VERSION}
 WORKDIR /srv/cmsai
 COPY . /srv/cmsai
 COPY --from=vendor /app/vendor /srv/cmsai/vendor
@@ -55,15 +58,19 @@ COPY --from=admin-ui /src/public/admin /srv/cmsai/public/admin
 RUN mkdir -p app/common/resource/contracts \
  && cp docs/contracts/openapi.yaml docs/contracts/legacy-entrypoints.md app/common/resource/contracts/ \
  && rm -rf tests docs admin-ui docker deploy .github .git .deploy runtime \
- && rm -f compose.yaml deploy.sh DEPLOY.md .dockerignore \
+ && rm -f compose.yaml compose.override.yaml deploy.sh DEPLOY.md Dockerfile .dockerignore .env.example \
  && printf '%s\n' "$BUILD_VERSION" > VERSION \
+ && mkdir -p runtime \
  && php think theme:compile \
  && php think integrity:manifest --bundle
 
 COPY deploy/frankenphp/Caddyfile /etc/frankenphp/Caddyfile
 COPY deploy/frankenphp/sites/ /etc/frankenphp/sites/
 COPY docker/common/php/php.ini /usr/local/etc/php/conf.d/zz-app.ini
-COPY deploy/bin/ /usr/local/bin/
-RUN chmod +x /usr/local/bin/bootstrap.sh /usr/local/bin/export-build.sh
+# 让 ThinkPHP 的 Env 直接读取容器环境变量（Env::__construct 读取 $_ENV），
+# 容器内不再需要 .env 文件，配置全部由 compose 的 environment 注入。
+COPY deploy/php/zz-env.ini /usr/local/etc/php/conf.d/zz-env.ini
+COPY deploy/bin/bootstrap.sh /usr/local/bin/bootstrap.sh
+RUN chmod +x /usr/local/bin/bootstrap.sh
 
 WORKDIR /srv/cmsai

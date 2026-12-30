@@ -3,45 +3,53 @@
 > **二次开发说明（本仓库为非官方二次开发版）**
 >
 > - **基线**：官方 [magicblack/maccms11](https://github.com/magicblack/maccms11) `v2026.1201.001`（导入提交 `05dae08`）。
-> - **开发范围**：仅新增 / 调整部署层与仓库文档，**不修改 MacCMS 11 的业务代码、数据库结构、主题插件与官方 `docker/` 脚本**。
-> - **Compose 安装方式**：见下方「二次开发修改内容」D1–D11 与 [DEPLOY.md](DEPLOY.md)。
-> - **后续更新约定**：以后每次二次开发修改（包括合并上游新版本后的适配改动），都必须在本节「二次开发修改内容」表中追加一行（编号顺延 D11、D12…）并同步 `DEPLOY.md`；本表始终等于本仓库相对上游的全部差异。
+> - **开发目标**：把安装改成标准的 **Docker Compose 方式**——镜像自带完整可运行代码，`docker compose up -d` 即可启动全部服务并自动建表，打开站点按网页引导在 `/install` 创建管理员；宝塔「添加容器编排」可直接粘贴 `compose.yaml` + `.env.example` 安装。
+> - **开发范围**：部署层文件（Compose 编排、Dockerfile、镜像发布工作流、初始化脚本、文档）＋为网页安装与容器环境变量直读所做的最小源码改动（见下表 D6、D7）；不修改 MacCMS 11 的业务功能、数据表结构、主题插件。
+> - **后续更新约定**：以后每次二次开发修改（包括合并上游新版本后的适配改动），都必须在本节「二次开发修改内容」表中追加或修订对应行，并同步 `DEPLOY.md`；本表始终等于本仓库相对上游的全部差异。
 >
-> **二次开发修改内容（全部）**
+> **二次开发修改内容（当前全部差异）**
 >
 > | 编号 | 类型 | 修改内容 | 涉及文件 |
 > |---|---|---|---|
-> | D1 | 新增 | Docker Compose 编排：独立 bridge 网络，MySQL 8.4 / Valkey 8 / RustFS / 可选 Meilisearch 仅容器网络内可达，不占用宿主机 3306 / 6379 / 7700 / 9000 端口，可与宝塔中其他版本的数据库站点共存 | `compose.yaml` |
-> | D2 | 新增 | 网站只发布纯 HTTP 端口（默认 `127.0.0.1:8080`），不启用 ACME；TLS 由宿主机 Nginx / 宝塔站点反向代理终止，适配「新建站点 + 反向代理」流程 | `deploy/frankenphp/Caddyfile`、`deploy/frankenphp/sites/cmsai.caddy`、`deploy/mysql/my.cnf`、`deploy/valkey/valkey.conf` |
-> | D3 | 新增 | 应用镜像多阶段构建：Node 22 构建 admin-ui 到 `public/admin`、Composer 安装生产依赖、FrankenPHP 运行时安装 PHP 扩展；构建期执行 `theme:compile` 与 `integrity:manifest --bundle` | `deploy/Dockerfile`、`.dockerignore` |
-> | D4 | 新增 | 部署脚本 `deploy.sh`：`init / up / upgrade / stop / status / logs / backup / env`；首次生成带随机密钥的 `.env`，每次执行自动刷新 `DB_* / CACHE_HOST / FILESYSTEM_S3_* / BUILD_VERSION` 等派生项 | `deploy.sh` |
-> | D5 | 新增 | 一次性初始化：`bootstrap` 自动执行 `migrate:run`、`plugin:migrate` 并创建首位管理员（初始口令存入 `.deploy/initial-admin.txt`）；`s3-init` 初始化对象存储 bucket 与应用账号；`builder` 把 `vendor`、`public/admin`、Twig 预编译缓存、契约文件、`VERSION` 与完整性清单同步回源码目录 | `compose.yaml`、`deploy/bin/`、`deploy/s3-init/Dockerfile` |
-> | D6 | 新增 | CentOS Stream 9 + 宝塔部署文档：安装、反代、备份恢复、升级、上游同步与排障 | `DEPLOY.md` |
-> | D7 | 调整 | `.example.env` 末尾追加 Compose 部署参数（`SITE_URL`、`BIND_ADDR`、`HTTP_PORT`、`ADMIN_USER`、`MYSQL_*`、`RUSTFS_*`、`BUILD_VERSION`、`COMPOSE_PROFILES` 说明）；`TRUSTED_PROXIES` 默认值改为 `127.0.0.1,172.16.0.0/12` 以适配宝塔反代后的真实访客 IP | `.example.env` |
-> | D8 | 调整 | `.gitignore` 追加 `/.deploy/`（数据库备份与初始管理员凭证目录不入库） | `.gitignore` |
-> | D9 | 新增 | GitHub Actions 冒烟测试：每次推送自动校验 compose 配置、完整执行 `init`、检查 `/healthz` / 首页 / `/admin/` / `/robots.txt` / 宿主机端口隔离，并执行 `upgrade` | `.github/workflows/compose-smoke.yml` |
-> | D10 | 调整 | README 头部增加二次开发说明、全部修改内容与后续更新约定（即本节） | `README.md` |
-> | D11 | 调整 | 补充安装命令执行位置说明：必须在服务器 SSH 终端执行，不能粘贴到宝塔「添加容器编排」的 compose 内容框（依赖同目录 `deploy/`、镜像构建与 `deploy.sh` 生成的 `.env`，单独粘贴 YAML 无法启动） | `README.md`、`DEPLOY.md` |
+> | D1 | 新增 | Compose 编排：独立 bridge 网络，MySQL 8.4 / Valkey 8 / RustFS / 可选 Meilisearch 仅容器网络内可达，不占用宿主机 3306 / 6379 / 7700 / 9000 端口；配置改为容器启动参数，不挂载任何宿主机配置文件；只持久化命名卷（含 `app_runtime`），网站只发布 `${BIND_ADDR}:${HTTP_PORT}`（默认 `127.0.0.1:8080`） | `compose.yaml` |
+> | D2 | 新增 | 应用镜像多阶段构建：Node 22 构建 admin-ui、Composer 安装生产依赖、FrankenPHP 运行时把完整应用（vendor / public/admin / Twig 预编译缓存 / 契约 / VERSION / 完整性清单）、纯 HTTP Caddy 配置、php.ini、bootstrap 脚本全部打入镜像；`compose.override.yaml` 让克隆源码后 `docker compose up -d --build` 自动合并 build 配置；`publish-image` 工作流在推送 main/tag 时发布 `ghcr.io/cd1005-art/maccms11` 与 `ghcr.io/cd1005-art/maccms11-s3-init` 预构建镜像 | `Dockerfile`、`compose.override.yaml`、`deploy/s3-init/Dockerfile`、`.dockerignore`、`.github/workflows/publish-image.yml` |
+> | D3 | 新增 | 纯 HTTP 的 Caddy 配置（站点地址 `:80`、关闭自动 HTTPS、对象存储上游改为 `rustfs:9000`、访问日志输出到 stdout），TLS 由宝塔站点或宿主机 Nginx 反向代理终止 | `deploy/frankenphp/Caddyfile`、`deploy/frankenphp/sites/cmsai.caddy` |
+> | D4 | 修改 | 容器环境变量直读：`variables_order = "EGPCS"` 让 ThinkPHP `Env` 构造时读取的 `$_ENV` 包含容器环境变量，配置全部由 compose `environment` 注入，容器内不再需要 `.env` 文件 | `deploy/php/zz-env.ini`、`compose.yaml` |
+> | D5 | 新增 | 初始化任务：`bootstrap` 容器每次启动自动 `migrate:run`、`plugin:migrate`、`clear`、`config:cache-bump`、`cache:bump-shapes`；`INSTALL_MODE=web`（默认）不建管理员、由 `/install` 网页引导创建，`INSTALL_MODE=auto` 用 `ADMIN_USER` + `ADMIN_PASSWORD` 自动创建（口令为空则随机生成并打印一次） | `deploy/bin/bootstrap.sh`、`compose.yaml` |
+> | D6 | 修改（源码） | 新增首次安装网页向导与安装门卫：`GET/POST /install` 表单创建超级管理员（复用官方 `AdminBootstrapService::createSuperAdmin` 的校验与审计），成功后写 `runtime/install.lock`；未安装时前台与后台入口 302 到 `/install`、后台接口返回 503；`XssInputFilter` 对 `/install` 精确路径免清洗（同 `database/sql`、支付回调的既有豁免做法） | `app/web/controller/Install.php`（新增）、`app/web/route/route.php`、`app/common/middleware/InstallGate.php`（新增）、`app/admin/middleware/InstallGate.php`（新增）、`app/web/middleware.php`、`app/admin/middleware.php`、`app/common/middleware/XssInputFilter.php` |
+> | D7 | 修改（源码） | 上传地址派生：`FILESYSTEM_S3_URL` 未显式配置时用 `SITE_URL` 自动拼出 `<SITE_URL>/storage`，compose 只需配置一个 `SITE_URL` | `config/filesystem.php` |
+> | D8 | 新增 | Compose 参数模板与维护脚本：`.env.example`（全部参数带默认值，不建 `.env` 也能启动）；`deploy.sh`（`init / up / upgrade / stop / status / logs / backup` 常用操作封装，安装本身不依赖它）；`.gitignore` 追加 `/.deploy/` | `.env.example`、`deploy.sh`、`.gitignore` |
+> | D9 | 新增 | 部署文档：宝塔「添加容器编排」与克隆源码构建两种安装方式、反代、备份恢复、升级、管理员与排障 | `DEPLOY.md` |
+> | D10 | 新增 | GitHub Actions 冒烟测试：每次推送校验 compose 配置（有/无 `.env`）、本地构建启动、`/install` 网页安装流程（重定向、弱口令拒绝、建号成功、`/admin/`、锁文件）、端口隔离、`./deploy.sh upgrade`、`INSTALL_MODE=auto` | `.github/workflows/compose-smoke.yml` |
+> | D11 | 修改 | README 头部：二次开发说明、全部修改内容与后续更新约定（即本节） | `README.md` |
 >
-> **Compose 快速安装（摘要，完整步骤见 [DEPLOY.md](DEPLOY.md)）**
+> **安装方式（摘要，完整步骤见 [DEPLOY.md](DEPLOY.md)）**
 >
-> 以下命令在服务器 SSH 终端执行，**不是 compose 文件内容，不要粘贴到宝塔「添加容器编排」的 compose 内容框**（该框只接收 `compose.yaml` 的 YAML 内容），也不要在宝塔里另建同名编排项目；宝塔仅用于新建站点并把域名反向代理到 `http://127.0.0.1:8080`。
+> **方式 A：宝塔「添加容器编排」（免构建，直接用 GHCR 镜像）**
+>
+> 1. 宝塔 → Docker → 容器编排 → 添加容器编排；
+> 2. 「compose 内容」粘贴本仓库 `compose.yaml` 全文；「.env 内容」粘贴 `.env.example` 全文（默认值可直接用）；
+> 3. 确定后等待拉取镜像并初始化，打开站点地址会自动进入 `/install`，按网页引导创建管理员；
+> 4. 宝塔新建站点并把域名反向代理到 `http://127.0.0.1:8080` 后，把 `.env` 的 `SITE_URL` 改为实际域名并重新应用。
+>
+> **方式 B：克隆源码本地构建（SSH 终端执行，不是 compose 内容）**
 >
 > ```bash
 > git clone https://github.com/cd1005-art/MacCMS11.git maccms11
 > cd maccms11
-> sudo ./deploy.sh init      # 生成 .env 与随机密钥 → 构建镜像 → 同步构建产物 → 启动 → 建表建管理员
+> cp .env.example .env
+> docker compose up -d --build
 > ```
 >
-> 宝塔新建站点并将域名反向代理到 `http://127.0.0.1:8080` 后，把 `.env` 的 `SITE_URL` 改为实际访问地址，再执行 `sudo ./deploy.sh up`。
-> 日常命令：`./deploy.sh upgrade` 升级、`./deploy.sh backup` 备份、`./deploy.sh status` 状态、`./deploy.sh logs app` 日志。
+> 完成后打开 `http://127.0.0.1:8080/`（自动跳 `/install`）按网页引导完成安装；后台入口 `/admin/`。
+> 维护：`./deploy.sh upgrade`（备份数据库 + 重建镜像 + 自动迁移）、`./deploy.sh backup`、`./deploy.sh logs app`、`./deploy.sh status`。
 >
 > **二次开发更新记录**
 >
 > | 版本 / 日期 | 对应提交 | 变更摘要 |
 > |---|---|---|
-> | `v2026.1201.001-deploy.1` / 2026-12-30 | `4ad434f` | 首次发布二次开发版：新增 D1–D10，基于官方 `v2026.1201.001`；GitHub Actions 冒烟测试通过 |
-> | 2026-12-30 | 见 main 最新提交 | 文档补充 D11：明确安装命令在 SSH 终端执行，不可粘贴到宝塔「添加容器编排」 |
+> | `v2026.1201.001-deploy.1` / 2026-12-30 | `4ad434f` | 首版脚本式 Compose 部署（`deploy.sh init` 生成 `.env`、宿主机挂载源码、builder 同步构建产物），已被 deploy.2 取代 |
+> | `v2026.1201.001-deploy.2` / 2026-12-30 | 见 main 最新提交 | 纯 Compose 安装：镜像内置完整应用、GHCR 自动发布、容器环境变量直读、bootstrap 自动迁移、`/install` 网页安装向导、宝塔编排可直接粘贴 `compose.yaml` + `.env.example`；新增修改 D1–D11（源码改动 D6、D7） |
 >
 > 以下为官方原始 README。
 

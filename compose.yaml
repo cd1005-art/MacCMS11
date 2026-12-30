@@ -1,25 +1,56 @@
 # MacCMS 11 Docker Compose 部署（二次开发版）
 #
-# 与官方 docker/frankenphp/compose.yml 的区别：
-#   1. 使用自定义 bridge 网络，不再使用 host 网络：MySQL 8.4 / Valkey / RustFS / Meilisearch
-#      全部只在本项目网络内可达，不占用宿主机 3306、6379、7700、9000 端口，可与宿主机上
-#      其他版本数据库的站点（如宝塔里的 MySQL/MariaDB）共存。
-#   2. 只发布网站端口，默认绑定 127.0.0.1:8080；不申请 HTTPS 证书，TLS 由宿主机现有
-#      Nginx / 宝塔站点反向代理终止（也可改 BIND_ADDR 直接暴露 HTTP 端口）。
-#   3. 首次安装、升级由根目录 deploy.sh 驱动：生成 .env、构建镜像、同步构建产物、迁移建表、
-#      创建管理员。直接执行 `docker compose up -d` 也可启停，前提是已执行过 ./deploy.sh init。
+# 特点：
+#   1. 可直接粘贴到宝塔「添加容器编排」（compose 内容 + .env 内容）：只引用已发布的
+#      GHCR 镜像，不依赖宿主机源码目录、构建上下文或宿主机上的任何文件。
+#   2. 克隆源码后执行 `docker compose up -d --build` 也可一键安装（同目录的
+#      compose.override.yaml 会自动合并，为 app / s3-init 加上本地 build 配置）。
+#   3. 独立 bridge 网络：MySQL 8.4 / Valkey 8 / RustFS / 可选 Meilisearch 只在容器网络内可达，
+#      不占用宿主机 3306 / 6379 / 7700 / 9000 端口，可与宝塔里其他版本的数据库站点共存。
+#   4. 只发布网站端口（默认 127.0.0.1:8080），不申请 HTTPS 证书；TLS 由宝塔站点或宿主机 Nginx 反代终止。
+#   5. 初始化全自动：bootstrap 容器负责建表/迁移/清缓存；默认 INSTALL_MODE=web 时，
+#      打开站点会进入 /install 网页引导创建后台管理员；INSTALL_MODE=auto 则由容器自动创建管理员。
 #
-# 所有变量在根目录 .env（由 deploy.sh 生成，已被 .gitignore 忽略）。说明见 DEPLOY.md。
+# 所有变量在 .env（参考 .env.example），全部有默认值，直接 `docker compose up -d` 也能启动。
+# 详细说明见 DEPLOY.md。
 name: maccms11
 
+x-app-env: &app-env
+  APP_DEBUG: "false"
+  # 宝塔 Nginx 反代到容器时来源地址是 Docker 网桥网关，默认信任回环与 Docker 私网段
+  TRUSTED_PROXIES: ${TRUSTED_PROXIES:-127.0.0.1,172.16.0.0/12}
+  DB_TYPE: mysql
+  DB_HOST: mysql
+  DB_PORT: "3306"
+  DB_NAME: ${MYSQL_DATABASE:-cmsai}
+  DB_USER: ${MYSQL_USER:-cmsai}
+  DB_PASS: ${MYSQL_PASSWORD:-cmsai_db_change_me}
+  DB_CHARSET: utf8mb4
+  DB_PREFIX: ""
+  CACHE_TYPE: redis
+  CACHE_HOST: valkey
+  CACHE_PORT: "6379"
+  CACHE_PASSWORD: ""
+  LANG_DEFAULT: zh-Hans
+  FILESYSTEM_DRIVER: s3
+  FILESYSTEM_S3_KEY: ${RUSTFS_APP_KEY:-cmsaiapp_change_me}
+  FILESYSTEM_S3_SECRET: ${RUSTFS_APP_SECRET:-cmsai_rustfs_app_secret_change_me}
+  FILESYSTEM_S3_REGION: us-east-1
+  FILESYSTEM_S3_BUCKET: cmsai
+  FILESYSTEM_S3_ENDPOINT: http://rustfs:9000
+  FILESYSTEM_S3_PATH_STYLE: "true"
+  # 应用侧 config/filesystem.php 会用 SITE_URL 自动拼出 <SITE_URL>/storage 作为上传文件访问地址
+  SITE_URL: ${SITE_URL:-http://127.0.0.1:8080}
+  MEILI_MASTER_KEY: ${MEILI_MASTER_KEY:-cmsai_meili_key_change_me_2026}
+
 x-app: &app
-  image: ${APP_IMAGE:-maccms11-app:local}
+  image: ${MACCMS_IMAGE:-ghcr.io/cd1005-art/maccms11:latest}
   restart: unless-stopped
   working_dir: /srv/cmsai
-  # 源码目录直接作为站点目录（与官方发布模型一致）：vendor、public/admin 等构建产物由
-  # builder 一次性从镜像同步回宿主机目录。SELinux 环境下 :z 自动打容器标签。
+  # 代码在镜像内；只有 runtime 需要持久化（动态模板包/插件包缓存等，见代码里的 runtime/ 路径）。
+  # 上传文件走对象存储（RustFS），不落节点本地磁盘。
   volumes:
-    - ./:/srv/cmsai:z
+    - app_runtime:/srv/cmsai/runtime
 
 x-worker: &worker
   <<: *app
@@ -31,6 +62,8 @@ x-worker: &worker
       condition: service_healthy
     valkey:
       condition: service_healthy
+    s3-init:
+      condition: service_completed_successfully
     bootstrap:
       condition: service_completed_successfully
 
@@ -39,14 +72,21 @@ services:
   mysql:
     image: mysql:8.4
     restart: unless-stopped
+    command:
+      - "--bind-address=0.0.0.0"
+      - "--innodb-buffer-pool-size=1G"
+      - "--max-connections=200"
+      - "--character-set-server=utf8mb4"
+      - "--collation-server=utf8mb4_0900_ai_ci"
+      - "--default-time-zone=+08:00"
+      - "--mysqlx=OFF"
     environment:
-      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?缺少 MYSQL_ROOT_PASSWORD，请先执行 ./deploy.sh init}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-cmsai_root_change_me}
       MYSQL_DATABASE: ${MYSQL_DATABASE:-cmsai}
       MYSQL_USER: ${MYSQL_USER:-cmsai}
-      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?缺少 MYSQL_PASSWORD，请先执行 ./deploy.sh init}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-cmsai_db_change_me}
     volumes:
       - mysql_data:/var/lib/mysql
-      - ./deploy/mysql/my.cnf:/etc/mysql/conf.d/zz-maccms.cnf:ro
     healthcheck:
       test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1"]
       interval: 10s
@@ -57,10 +97,24 @@ services:
   valkey:
     image: valkey/valkey:8-alpine
     restart: unless-stopped
-    command: ["valkey-server", "/etc/valkey/valkey.conf"]
+    command:
+      - "valkey-server"
+      - "--bind"
+      - "0.0.0.0"
+      - "--protected-mode"
+      - "no"
+      - "--port"
+      - "6379"
+      - "--maxmemory"
+      - "512mb"
+      - "--maxmemory-policy"
+      - "allkeys-lru"
+      - "--appendonly"
+      - "yes"
+      - "--dir"
+      - "/data"
     volumes:
       - valkey_data:/data
-      - ./deploy/valkey/valkey.conf:/etc/valkey/valkey.conf:ro
     healthcheck:
       test: ["CMD", "valkey-cli", "-h", "127.0.0.1", "ping"]
       interval: 10s
@@ -83,11 +137,10 @@ services:
       rustfs-perms:
         condition: service_completed_successfully
     environment:
-      RUSTFS_ACCESS_KEY: ${RUSTFS_ROOT_KEY:?缺少 RUSTFS_ROOT_KEY，请先执行 ./deploy.sh init}
-      RUSTFS_SECRET_KEY: ${RUSTFS_ROOT_SECRET:?缺少 RUSTFS_ROOT_SECRET，请先执行 ./deploy.sh init}
+      RUSTFS_ACCESS_KEY: ${RUSTFS_ROOT_KEY:-cmsai_rustfs_root_key_change_me}
+      RUSTFS_SECRET_KEY: ${RUSTFS_ROOT_SECRET:-cmsai_rustfs_root_secret_change_me}
       RUSTFS_VOLUMES: /data
       RUSTFS_OBS_LOG_DIRECTORY: /logs
-      # 容器网络内部监听即可，compose 不发布 9000/9001
       RUSTFS_ADDRESS: 0.0.0.0:9000
       RUSTFS_CONSOLE_ADDRESS: 0.0.0.0:9001
     volumes:
@@ -99,13 +152,13 @@ services:
       retries: 5
       start_period: 20s
 
-  # Meilisearch 可选：在 .env 里设置 COMPOSE_PROFILES=search 后随 up 一起启动；不启用时搜索走 MySQL。
+  # Meilisearch 可选：在 .env 里取消 COMPOSE_PROFILES=search 的注释后随 up 启动；不启用时搜索走 MySQL。
   meili:
     profiles: ["search"]
     image: getmeili/meilisearch:v1.10.0
     restart: unless-stopped
     environment:
-      MEILI_MASTER_KEY: ${MEILI_MASTER_KEY:?缺少 MEILI_MASTER_KEY，请先执行 ./deploy.sh init}
+      MEILI_MASTER_KEY: ${MEILI_MASTER_KEY:-cmsai_meili_key_change_me_2026}
       MEILI_ENV: production
       MEILI_NO_ANALYTICS: "true"
       MEILI_HTTP_ADDR: 0.0.0.0:7700
@@ -122,13 +175,7 @@ services:
   # ---------------------------------------------------------------- 一次性初始化任务
   # 初始化对象存储：建 bucket、匿名只读策略、应用专用账号（复用官方 docker/s3-init.py，幂等）。
   s3-init:
-    image: ${S3_INIT_IMAGE:-maccms11-s3-init:local}
-    build:
-      context: .
-      dockerfile: deploy/s3-init/Dockerfile
-      args:
-        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://mirrors.aliyun.com/pypi/simple/}
-        PIP_TRUSTED_HOST: ${PIP_TRUSTED_HOST:-mirrors.aliyun.com}
+    image: ${MACCMS_S3_INIT_IMAGE:-ghcr.io/cd1005-art/maccms11-s3-init:latest}
     restart: "no"
     depends_on:
       rustfs:
@@ -136,12 +183,12 @@ services:
     environment:
       S3_ENDPOINT: rustfs:9000
       S3_BUCKET: cmsai
-      S3_ROOT_KEY: ${RUSTFS_ROOT_KEY:?}
-      S3_ROOT_SECRET: ${RUSTFS_ROOT_SECRET:?}
-      S3_APP_KEY: ${RUSTFS_APP_KEY:?}
-      S3_APP_SECRET: ${RUSTFS_APP_SECRET:?}
+      S3_ROOT_KEY: ${RUSTFS_ROOT_KEY:-cmsai_rustfs_root_key_change_me}
+      S3_ROOT_SECRET: ${RUSTFS_ROOT_SECRET:-cmsai_rustfs_root_secret_change_me}
+      S3_APP_KEY: ${RUSTFS_APP_KEY:-cmsaiapp_change_me}
+      S3_APP_SECRET: ${RUSTFS_APP_SECRET:-cmsai_rustfs_app_secret_change_me}
 
-  # 建表、补跑插件迁移、首次创建后台管理员（口令打印在 bootstrap 日志里，只出现一次）。
+  # 建表、补跑插件迁移、清缓存、按 INSTALL_MODE 决定是否自动创建首位管理员。
   bootstrap:
     <<: *app
     restart: "no"
@@ -149,33 +196,19 @@ services:
       disable: true
     entrypoint: ["/usr/local/bin/bootstrap.sh"]
     environment:
+      <<: *app-env
+      INSTALL_MODE: ${INSTALL_MODE:-web}
       ADMIN_USER: ${ADMIN_USER:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
     depends_on:
       mysql:
         condition: service_healthy
       valkey:
         condition: service_healthy
 
-  # 构建产物同步：把镜像里构建好的 vendor / public/admin / twig 预编译缓存等复制回源码目录。
-  # 不在默认 up 里启动，由 deploy.sh 通过 `docker compose --profile tools run --rm builder` 调用。
-  builder:
-    image: ${APP_IMAGE:-maccms11-app:local}
-    profiles: ["tools"]
-    restart: "no"
-    entrypoint: ["/usr/local/bin/export-build.sh"]
-    volumes:
-      - ./:/dst:z
-
   # ---------------------------------------------------------------- 应用
   app:
     <<: *app
-    build:
-      context: .
-      dockerfile: deploy/Dockerfile
-      args:
-        BUILD_VERSION: ${BUILD_VERSION:-dev}
-        NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmmirror.com}
-        COMPOSER_MIRROR: ${COMPOSER_MIRROR:-https://mirrors.aliyun.com/composer/}
     ports:
       - "${BIND_ADDR:-127.0.0.1}:${HTTP_PORT:-8080}:80"
     entrypoint: ["sh", "-c"]
@@ -185,6 +218,7 @@ services:
         ( while true; do php /srv/cmsai/think metric:sample-resources || true; sleep 60; done ) &
         exec frankenphp run --config /etc/frankenphp/Caddyfile --adapter caddyfile
     environment:
+      <<: *app-env
       NODE_ROLE: web
       # SSE 连接上限，必须小于 Caddyfile 的 num_threads（96），给普通页面留线程。
       PHP_SSE_POOL_MAX_CONNECTIONS: "60"
@@ -208,6 +242,7 @@ services:
   queue:
     <<: *worker
     environment:
+      <<: *app-env
       NODE_ROLE: queue
     command:
       - |
@@ -220,6 +255,7 @@ services:
   queue-ai-member:
     <<: *worker
     environment:
+      <<: *app-env
       NODE_ROLE: queue
     command:
       - |
@@ -232,6 +268,7 @@ services:
   queue-db:
     <<: *worker
     environment:
+      <<: *app-env
       NODE_ROLE: queue
     command:
       - |
@@ -244,6 +281,7 @@ services:
   queue-data:
     <<: *worker
     environment:
+      <<: *app-env
       NODE_ROLE: queue
     command:
       - |
@@ -256,6 +294,7 @@ services:
   scheduler:
     <<: *worker
     environment:
+      <<: *app-env
       NODE_ROLE: scheduler
     command:
       - |
@@ -271,3 +310,4 @@ volumes:
   valkey_data:
   rustfs_data:
   meili_data:
+  app_runtime:
