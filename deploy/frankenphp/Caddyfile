@@ -1,0 +1,32 @@
+# Caddy 全局配置（compose 部署版）。
+# 与官方 docker/frankenphp/caddy/Caddyfile 的差别：
+#   - 关闭自动 HTTPS（auto_https off），容器内只监听 80；TLS 由宿主机 Nginx / 宝塔站点终止，
+#     或直接以 HTTP 端口访问。
+#   - 不再需要 ACME_EMAIL 与 SITE_DOMAIN。
+# frankenphp 的线程数、超时、SSE 上限与官方保持一致。
+{
+	skip_install_trust
+	admin off
+	auto_https off
+
+	servers {
+		timeouts {
+			# 读请求头
+			read_header 10s
+			# 读请求体：要容纳 100M 上传，给宽松值
+			read_body 300s
+			# 写响应：等价于原先想要的 max_execution_time 300
+			write 300s
+			# 空闲连接
+			idle 5m
+		}
+	}
+
+	# classic 模式下一个请求占一个线程，SSE 长连接同样占线程；与官方一致写死 96，
+	# SSE 上限由 compose 的 PHP_SSE_POOL_MAX_CONNECTIONS（60）封顶，其余留给普通页面。
+	frankenphp {
+		num_threads 96
+	}
+}
+
+import /etc/frankenphp/sites/*.caddy

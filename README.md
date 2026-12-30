@@ -1,5 +1,10 @@
 # maccms v11
 
+> **二次开发版说明（本仓库）**：在官方 `v2026.1201.001` 基础上新增 Docker Compose 部署层，
+> 不改动业务代码。容器使用独立 bridge 网络（不占用宿主机 3306 / 6379 / 9000 端口），只发布网站端口，
+> 适配 CentOS Stream 9 与宝塔反向代理。首次安装执行 `./deploy.sh init`，详细步骤见 [DEPLOY.md](DEPLOY.md)。
+> 以下为官方原始 README。
+
 苹果 CMS 的下一代。基于 ThinkPHP 8 重写，后台是 JSON 接口，前台用 Twig 主题。
 
 | 层 | 选型 |

@@ -1,0 +1,273 @@
+# MacCMS 11 Docker Compose 部署（二次开发版）
+#
+# 与官方 docker/frankenphp/compose.yml 的区别：
+#   1. 使用自定义 bridge 网络，不再使用 host 网络：MySQL 8.4 / Valkey / RustFS / Meilisearch
+#      全部只在本项目网络内可达，不占用宿主机 3306、6379、7700、9000 端口，可与宿主机上
+#      其他版本数据库的站点（如宝塔里的 MySQL/MariaDB）共存。
+#   2. 只发布网站端口，默认绑定 127.0.0.1:8080；不申请 HTTPS 证书，TLS 由宿主机现有
+#      Nginx / 宝塔站点反向代理终止（也可改 BIND_ADDR 直接暴露 HTTP 端口）。
+#   3. 首次安装、升级由根目录 deploy.sh 驱动：生成 .env、构建镜像、同步构建产物、迁移建表、
+#      创建管理员。直接执行 `docker compose up -d` 也可启停，前提是已执行过 ./deploy.sh init。
+#
+# 所有变量在根目录 .env（由 deploy.sh 生成，已被 .gitignore 忽略）。说明见 DEPLOY.md。
+name: maccms11
+
+x-app: &app
+  image: ${APP_IMAGE:-maccms11-app:local}
+  restart: unless-stopped
+  working_dir: /srv/cmsai
+  # 源码目录直接作为站点目录（与官方发布模型一致）：vendor、public/admin 等构建产物由
+  # builder 一次性从镜像同步回宿主机目录。SELinux 环境下 :z 自动打容器标签。
+  volumes:
+    - ./:/srv/cmsai:z
+
+x-worker: &worker
+  <<: *app
+  healthcheck:
+    disable: true
+  entrypoint: ["sh", "-c"]
+  depends_on:
+    mysql:
+      condition: service_healthy
+    valkey:
+      condition: service_healthy
+    bootstrap:
+      condition: service_completed_successfully
+
+services:
+  # ---------------------------------------------------------------- 基础服务（仅容器网络内可达）
+  mysql:
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?缺少 MYSQL_ROOT_PASSWORD，请先执行 ./deploy.sh init}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-cmsai}
+      MYSQL_USER: ${MYSQL_USER:-cmsai}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?缺少 MYSQL_PASSWORD，请先执行 ./deploy.sh init}
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./deploy/mysql/my.cnf:/etc/mysql/conf.d/zz-maccms.cnf:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+
+  valkey:
+    image: valkey/valkey:8-alpine
+    restart: unless-stopped
+    command: ["valkey-server", "/etc/valkey/valkey.conf"]
+    volumes:
+      - valkey_data:/data
+      - ./deploy/valkey/valkey.conf:/etc/valkey/valkey.conf:ro
+    healthcheck:
+      test: ["CMD", "valkey-cli", "-h", "127.0.0.1", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # RustFS 容器以 uid 10001 运行，命名卷首次挂载属主是 root：先统一属主再启动。
+  rustfs-perms:
+    image: alpine:3.20
+    restart: "no"
+    user: "0:0"
+    command: ["sh", "-c", "chown -R 10001:10001 /data"]
+    volumes:
+      - rustfs_data:/data
+
+  rustfs:
+    image: rustfs/rustfs:1.0.0-rc.5
+    restart: unless-stopped
+    depends_on:
+      rustfs-perms:
+        condition: service_completed_successfully
+    environment:
+      RUSTFS_ACCESS_KEY: ${RUSTFS_ROOT_KEY:?缺少 RUSTFS_ROOT_KEY，请先执行 ./deploy.sh init}
+      RUSTFS_SECRET_KEY: ${RUSTFS_ROOT_SECRET:?缺少 RUSTFS_ROOT_SECRET，请先执行 ./deploy.sh init}
+      RUSTFS_VOLUMES: /data
+      RUSTFS_OBS_LOG_DIRECTORY: /logs
+      # 容器网络内部监听即可，compose 不发布 9000/9001
+      RUSTFS_ADDRESS: 0.0.0.0:9000
+      RUSTFS_CONSOLE_ADDRESS: 0.0.0.0:9001
+    volumes:
+      - rustfs_data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:9000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  # Meilisearch 可选：在 .env 里设置 COMPOSE_PROFILES=search 后随 up 一起启动；不启用时搜索走 MySQL。
+  meili:
+    profiles: ["search"]
+    image: getmeili/meilisearch:v1.10.0
+    restart: unless-stopped
+    environment:
+      MEILI_MASTER_KEY: ${MEILI_MASTER_KEY:?缺少 MEILI_MASTER_KEY，请先执行 ./deploy.sh init}
+      MEILI_ENV: production
+      MEILI_NO_ANALYTICS: "true"
+      MEILI_HTTP_ADDR: 0.0.0.0:7700
+      MEILI_DB_PATH: /meili_data/data.ms
+    volumes:
+      - meili_data:/meili_data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:7700/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  # ---------------------------------------------------------------- 一次性初始化任务
+  # 初始化对象存储：建 bucket、匿名只读策略、应用专用账号（复用官方 docker/s3-init.py，幂等）。
+  s3-init:
+    image: ${S3_INIT_IMAGE:-maccms11-s3-init:local}
+    build:
+      context: .
+      dockerfile: deploy/s3-init/Dockerfile
+      args:
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://mirrors.aliyun.com/pypi/simple/}
+        PIP_TRUSTED_HOST: ${PIP_TRUSTED_HOST:-mirrors.aliyun.com}
+    restart: "no"
+    depends_on:
+      rustfs:
+        condition: service_healthy
+    environment:
+      S3_ENDPOINT: rustfs:9000
+      S3_BUCKET: cmsai
+      S3_ROOT_KEY: ${RUSTFS_ROOT_KEY:?}
+      S3_ROOT_SECRET: ${RUSTFS_ROOT_SECRET:?}
+      S3_APP_KEY: ${RUSTFS_APP_KEY:?}
+      S3_APP_SECRET: ${RUSTFS_APP_SECRET:?}
+
+  # 建表、补跑插件迁移、首次创建后台管理员（口令打印在 bootstrap 日志里，只出现一次）。
+  bootstrap:
+    <<: *app
+    restart: "no"
+    healthcheck:
+      disable: true
+    entrypoint: ["/usr/local/bin/bootstrap.sh"]
+    environment:
+      ADMIN_USER: ${ADMIN_USER:-admin}
+    depends_on:
+      mysql:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+
+  # 构建产物同步：把镜像里构建好的 vendor / public/admin / twig 预编译缓存等复制回源码目录。
+  # 不在默认 up 里启动，由 deploy.sh 通过 `docker compose --profile tools run --rm builder` 调用。
+  builder:
+    image: ${APP_IMAGE:-maccms11-app:local}
+    profiles: ["tools"]
+    restart: "no"
+    entrypoint: ["/usr/local/bin/export-build.sh"]
+    volumes:
+      - ./:/dst:z
+
+  # ---------------------------------------------------------------- 应用
+  app:
+    <<: *app
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile
+      args:
+        BUILD_VERSION: ${BUILD_VERSION:-dev}
+        NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmmirror.com}
+        COMPOSER_MIRROR: ${COMPOSER_MIRROR:-https://mirrors.aliyun.com/composer/}
+    ports:
+      - "${BIND_ADDR:-127.0.0.1}:${HTTP_PORT:-8080}:80"
+    entrypoint: ["sh", "-c"]
+    # 与官方一致：每分钟采样本节点资源，再启动 FrankenPHP（classic 模式，Caddy + PHP 同一进程）。
+    command:
+      - |
+        ( while true; do php /srv/cmsai/think metric:sample-resources || true; sleep 60; done ) &
+        exec frankenphp run --config /etc/frankenphp/Caddyfile --adapter caddyfile
+    environment:
+      NODE_ROLE: web
+      # SSE 连接上限，必须小于 Caddyfile 的 num_threads（96），给普通页面留线程。
+      PHP_SSE_POOL_MAX_CONNECTIONS: "60"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:80/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    depends_on:
+      mysql:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+      s3-init:
+        condition: service_completed_successfully
+      bootstrap:
+        condition: service_completed_successfully
+
+  # ---------------------------------------------------------------- 后台常驻进程（与官方 workers.yml 同命令）
+  queue:
+    <<: *worker
+    environment:
+      NODE_ROLE: queue
+    command:
+      - |
+        ( while true; do php /srv/cmsai/think metric:sample-resources || true; sleep 60; done ) &
+        Q=$$(php think queue:names --role=queue) || { echo "[queue] queue:names 执行失败，拒绝启动"; exit 1; }
+        [ -n "$$Q" ] || { echo "[queue] queue:names 返回空清单，拒绝启动"; exit 1; }
+        echo "[queue] 消费队列：$$Q"
+        exec php think queue:work redis --queue="$$Q" --tries=3 --sleep=3 --timeout=540 --memory=256
+
+  queue-ai-member:
+    <<: *worker
+    environment:
+      NODE_ROLE: queue
+    command:
+      - |
+        ( while true; do php /srv/cmsai/think metric:sample-resources || true; sleep 60; done ) &
+        Q=$$(php think queue:names --role=queue-ai-member) || { echo "[queue-ai-member] queue:names 执行失败，拒绝启动"; exit 1; }
+        [ -n "$$Q" ] || { echo "[queue-ai-member] queue:names 返回空清单，拒绝启动"; exit 1; }
+        echo "[queue-ai-member] 消费队列：$$Q"
+        exec php think queue:work redis --queue="$$Q" --tries=3 --sleep=3 --timeout=540 --memory=256
+
+  queue-db:
+    <<: *worker
+    environment:
+      NODE_ROLE: queue
+    command:
+      - |
+        ( while true; do php /srv/cmsai/think metric:sample-resources || true; sleep 60; done ) &
+        Q=$$(php think queue:names --role=queue-db) || { echo "[queue-db] queue:names 执行失败，拒绝启动"; exit 1; }
+        [ -n "$$Q" ] || { echo "[queue-db] queue:names 返回空清单，拒绝启动"; exit 1; }
+        echo "[queue-db] 消费队列：$$Q"
+        exec php think queue:work db --queue="$$Q" --tries=3 --sleep=3 --timeout=3300 --memory=256
+
+  queue-data:
+    <<: *worker
+    environment:
+      NODE_ROLE: queue
+    command:
+      - |
+        ( while true; do php /srv/cmsai/think metric:sample-resources || true; sleep 60; done ) &
+        Q=$$(php think queue:names --role=queue-data) || { echo "[queue-data] queue:names 执行失败，拒绝启动"; exit 1; }
+        [ -n "$$Q" ] || { echo "[queue-data] queue:names 返回空清单，拒绝启动"; exit 1; }
+        echo "[queue-data] 消费队列：$$Q"
+        exec php think queue:work data --queue="$$Q" --tries=3 --sleep=3 --timeout=840 --memory=256
+
+  scheduler:
+    <<: *worker
+    environment:
+      NODE_ROLE: scheduler
+    command:
+      - |
+        while true; do
+          start=$$(date +%s)
+          php -d memory_limit=512M think schedule:tick || echo "[scheduler] schedule:tick 本轮有条目失败"
+          elapsed=$$(( $$(date +%s) - start ))
+          [ "$$elapsed" -lt 60 ] && sleep $$(( 60 - elapsed ))
+        done
+
+volumes:
+  mysql_data:
+  valkey_data:
+  rustfs_data:
+  meili_data:

@@ -1,0 +1,106 @@
+# 站点配置（compose 部署版）。基于官方 docker/frankenphp/caddy/sites/cmsai.caddy：
+#   - 站点地址由 {$SITE_DOMAIN} 改为 :80（纯 HTTP，全部域名/IP 均可访问）
+#   - 对象存储上游由 127.0.0.1:9000 改为容器服务名 rustfs:9000
+#   - 访问日志输出到标准输出（docker compose logs app 可见）
+# 其余规则（/storage 只读反代、/upload 兼容、/admin/assets 缓存、robots.txt 改写、
+# PHP 入口白名单、上游错误页）与官方逐条对齐，未启用搜索时无需改动。
+
+(cmsai_upstream_errors) {
+	@upstream_4xx status 4xx
+	handle_response @upstream_4xx {
+		root * /srv/cmsai/public
+		rewrite * /error-pages/404.html
+		header Cache-Control "no-store"
+		file_server {
+			status {rp.status_code}
+		}
+	}
+	@upstream_5xx status 5xx
+	handle_response @upstream_5xx {
+		root * /srv/cmsai/public
+		rewrite * /error-pages/50x.html
+		header Cache-Control "no-store"
+		file_server {
+			status {rp.status_code}
+		}
+	}
+}
+
+:80 {
+	encode zstd gzip
+	header -Server
+	request_body {
+		max_size 100MB
+	}
+
+	handle_path /storage/* {
+		@storage_not_get not method GET HEAD
+		respond @storage_not_get 405
+
+		@template_js path_regexp (?i)^/templates/[A-Za-z0-9_-]+/files/[^/]+/asset/.+\.js$
+		header @template_js X-Content-Type-Options nosniff
+
+		@template_versioned path_regexp ^/templates/[A-Za-z0-9_-]+/files/[0-9]{14}-[0-9a-f]{8}/
+		header @template_versioned {
+			Cache-Control "public, max-age=31536000, immutable"
+			match {
+				status 2xx 304
+			}
+		}
+
+		rewrite * /cmsai{path}
+		reverse_proxy rustfs:9000 {
+			header_up Host rustfs:9000
+			import cmsai_upstream_errors
+		}
+	}
+
+	handle /upload/* {
+		@upload_not_get not method GET HEAD
+		respond @upload_not_get 405
+
+		rewrite * /cmsai{path}
+		reverse_proxy rustfs:9000 {
+			header_up Host rustfs:9000
+			import cmsai_upstream_errors
+		}
+	}
+
+	handle {
+		root /srv/cmsai/public
+		@admin_assets path /admin/assets/*
+		header @admin_assets {
+			Cache-Control "public, max-age=31536000, immutable"
+			match {
+				status 2xx 304
+			}
+		}
+		rewrite /robots.txt /index.php/api/robots
+		@robots_head {
+			path /robots.txt
+			method HEAD
+		}
+		method @robots_head GET
+		@php_not_entry {
+			path *.php
+			not path /index.php /api.php /admin.php
+		}
+		respond @php_not_entry 404
+		php_server
+	}
+
+	handle_errors 502 503 504 {
+		header -Server
+		root * /srv/cmsai/public
+		rewrite * /error-pages/50x.html
+		header Cache-Control "no-store"
+		file_server {
+			status {err.status_code}
+		}
+	}
+
+	log {
+		output stdout
+		format console
+	}
+}

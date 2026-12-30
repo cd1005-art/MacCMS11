@@ -62,3 +62,6 @@ Thumbs.db
 
 # Playwright CLI 本地快照/控制台日志，不入库
 .playwright-cli/
+
+# Compose 部署运行时状态（备份、初始管理员口令等）
+/.deploy/
