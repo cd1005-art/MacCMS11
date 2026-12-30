@@ -19,14 +19,13 @@ RUN install-php-extensions pdo_mysql redis gd zip intl bcmath pcntl
 # ------------------------------------------------------------------ 后台前端
 FROM ${NODE_IMAGE} AS admin-ui
 ARG NPM_REGISTRY=https://registry.npmmirror.com
-ENV COREPACK_NPM_REGISTRY=${NPM_REGISTRY} \
-    npm_config_registry=${NPM_REGISTRY} \
+ENV npm_config_registry=${NPM_REGISTRY} \
     CI=1
+# 直接用 npm 安装固定版本 pnpm，避免 corepack 下载签名校验受镜像/版本变动影响
+RUN npm install -g pnpm@10.32.1 --no-audit --no-fund
 WORKDIR /src/admin-ui
 COPY admin-ui/package.json admin-ui/pnpm-lock.yaml ./
-RUN corepack enable \
- && corepack prepare pnpm@10.32.1 --activate \
- && pnpm install --frozen-lockfile
+RUN pnpm install --frozen-lockfile
 COPY admin-ui/ ./
 # 构建产物路径由 vite.config.ts 固定为 ../public/admin，即 /src/public/admin
 RUN pnpm build && node postbuild-check.mjs
