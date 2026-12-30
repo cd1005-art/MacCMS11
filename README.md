@@ -1,8 +1,44 @@
 # maccms v11
 
-> **二次开发版说明（本仓库）**：在官方 `v2026.1201.001` 基础上新增 Docker Compose 部署层，
-> 不改动业务代码。容器使用独立 bridge 网络（不占用宿主机 3306 / 6379 / 9000 端口），只发布网站端口，
-> 适配 CentOS Stream 9 与宝塔反向代理。首次安装执行 `./deploy.sh init`，详细步骤见 [DEPLOY.md](DEPLOY.md)。
+> **二次开发说明（本仓库为非官方二次开发版）**
+>
+> - **基线**：官方 [magicblack/maccms11](https://github.com/magicblack/maccms11) `v2026.1201.001`（导入提交 `05dae08`）。
+> - **开发范围**：仅新增 / 调整部署层与仓库文档，**不修改 MacCMS 11 的业务代码、数据库结构、主题插件与官方 `docker/` 脚本**。
+> - **Compose 安装方式**：见下方「二次开发修改内容」D1–D10 与 [DEPLOY.md](DEPLOY.md)。
+> - **后续更新约定**：以后每次二次开发修改（包括合并上游新版本后的适配改动），都必须在本节「二次开发修改内容」表中追加一行（编号顺延 D11、D12…）并同步 `DEPLOY.md`；本表始终等于本仓库相对上游的全部差异。
+>
+> **二次开发修改内容（全部）**
+>
+> | 编号 | 类型 | 修改内容 | 涉及文件 |
+> |---|---|---|---|
+> | D1 | 新增 | Docker Compose 编排：独立 bridge 网络，MySQL 8.4 / Valkey 8 / RustFS / 可选 Meilisearch 仅容器网络内可达，不占用宿主机 3306 / 6379 / 7700 / 9000 端口，可与宝塔中其他版本的数据库站点共存 | `compose.yaml` |
+> | D2 | 新增 | 网站只发布纯 HTTP 端口（默认 `127.0.0.1:8080`），不启用 ACME；TLS 由宿主机 Nginx / 宝塔站点反向代理终止，适配「新建站点 + 反向代理」流程 | `deploy/frankenphp/Caddyfile`、`deploy/frankenphp/sites/cmsai.caddy`、`deploy/mysql/my.cnf`、`deploy/valkey/valkey.conf` |
+> | D3 | 新增 | 应用镜像多阶段构建：Node 22 构建 admin-ui 到 `public/admin`、Composer 安装生产依赖、FrankenPHP 运行时安装 PHP 扩展；构建期执行 `theme:compile` 与 `integrity:manifest --bundle` | `deploy/Dockerfile`、`.dockerignore` |
+> | D4 | 新增 | 部署脚本 `deploy.sh`：`init / up / upgrade / stop / status / logs / backup / env`；首次生成带随机密钥的 `.env`，每次执行自动刷新 `DB_* / CACHE_HOST / FILESYSTEM_S3_* / BUILD_VERSION` 等派生项 | `deploy.sh` |
+> | D5 | 新增 | 一次性初始化：`bootstrap` 自动执行 `migrate:run`、`plugin:migrate` 并创建首位管理员（初始口令存入 `.deploy/initial-admin.txt`）；`s3-init` 初始化对象存储 bucket 与应用账号；`builder` 把 `vendor`、`public/admin`、Twig 预编译缓存、契约文件、`VERSION` 与完整性清单同步回源码目录 | `compose.yaml`、`deploy/bin/`、`deploy/s3-init/Dockerfile` |
+> | D6 | 新增 | CentOS Stream 9 + 宝塔部署文档：安装、反代、备份恢复、升级、上游同步与排障 | `DEPLOY.md` |
+> | D7 | 调整 | `.example.env` 末尾追加 Compose 部署参数（`SITE_URL`、`BIND_ADDR`、`HTTP_PORT`、`ADMIN_USER`、`MYSQL_*`、`RUSTFS_*`、`BUILD_VERSION`、`COMPOSE_PROFILES` 说明）；`TRUSTED_PROXIES` 默认值改为 `127.0.0.1,172.16.0.0/12` 以适配宝塔反代后的真实访客 IP | `.example.env` |
+> | D8 | 调整 | `.gitignore` 追加 `/.deploy/`（数据库备份与初始管理员凭证目录不入库） | `.gitignore` |
+> | D9 | 新增 | GitHub Actions 冒烟测试：每次推送自动校验 compose 配置、完整执行 `init`、检查 `/healthz` / 首页 / `/admin/` / `/robots.txt` / 宿主机端口隔离，并执行 `upgrade` | `.github/workflows/compose-smoke.yml` |
+> | D10 | 调整 | README 头部增加二次开发说明、全部修改内容与后续更新约定（即本节） | `README.md` |
+>
+> **Compose 快速安装（摘要，完整步骤见 [DEPLOY.md](DEPLOY.md)）**
+>
+> ```bash
+> git clone https://github.com/cd1005-art/MacCMS11.git maccms11
+> cd maccms11
+> sudo ./deploy.sh init      # 生成 .env 与随机密钥 → 构建镜像 → 同步构建产物 → 启动 → 建表建管理员
+> ```
+>
+> 宝塔新建站点并将域名反向代理到 `http://127.0.0.1:8080` 后，把 `.env` 的 `SITE_URL` 改为实际访问地址，再执行 `sudo ./deploy.sh up`。
+> 日常命令：`./deploy.sh upgrade` 升级、`./deploy.sh backup` 备份、`./deploy.sh status` 状态、`./deploy.sh logs app` 日志。
+>
+> **二次开发更新记录**
+>
+> | 版本 / 日期 | 对应提交 | 变更摘要 |
+> |---|---|---|
+> | `v2026.1201.001-deploy.1` / 2026-12-30 | `4ad434f` | 首次发布二次开发版：新增 D1–D10，基于官方 `v2026.1201.001`；GitHub Actions 冒烟测试通过 |
+>
 > 以下为官方原始 README。
 
 苹果 CMS 的下一代。基于 ThinkPHP 8 重写，后台是 JSON 接口，前台用 Twig 主题。
