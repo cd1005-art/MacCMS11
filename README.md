@@ -18,7 +18,7 @@
 > | D5 | 新增 | 初始化任务：`bootstrap` 容器每次启动自动 `migrate:run`、`plugin:migrate`、`clear`、`config:cache-bump`、`cache:bump-shapes`；`INSTALL_MODE=web`（默认）不建管理员、由 `/install` 网页引导创建，`INSTALL_MODE=auto` 用 `ADMIN_USER` + `ADMIN_PASSWORD` 自动创建（口令为空则随机生成并打印一次） | `deploy/bin/bootstrap.sh`、`compose.yaml` |
 > | D6 | 修改（源码） | 新增首次安装网页向导与安装门卫：`GET/POST /install` 表单创建超级管理员（复用官方 `AdminBootstrapService::createSuperAdmin` 的校验与审计），成功后写 `runtime/install.lock`；未安装时前台与后台入口 302 到 `/install`、后台接口返回 503；`XssInputFilter` 对 `/install` 精确路径免清洗（同 `database/sql`、支付回调的既有豁免做法） | `app/web/controller/Install.php`（新增）、`app/web/route/route.php`、`app/common/middleware/InstallGate.php`（新增）、`app/admin/middleware/InstallGate.php`（新增）、`app/web/middleware.php`、`app/admin/middleware.php`、`app/common/middleware/XssInputFilter.php` |
 > | D7 | 修改（源码） | 上传地址派生：`FILESYSTEM_S3_URL` 未显式配置时用 `SITE_URL` 自动拼出 `<SITE_URL>/storage`，compose 只需配置一个 `SITE_URL` | `config/filesystem.php` |
-> | D8 | 新增 | Compose 参数模板与维护脚本：`.env.example`（全部参数带默认值，不建 `.env` 也能启动）；`deploy.sh`（`init / up / upgrade / stop / status / logs / backup` 常用操作封装，安装本身不依赖它）；`.gitignore` 追加 `/.deploy/` | `.env.example`、`deploy.sh`、`.gitignore` |
+> | D8 | 新增 | Compose 参数模板与维护脚本：`.env.example`（全部参数带默认值，不建 `.env` 也能启动；预构建镜像默认使用南京大学 GHCR 镜像 `ghcr.nju.edu.cn/cd1005-art/...` 规避国内直连 ghcr.io 下载中断，可改回官方地址或固定版本标签）；`deploy.sh`（`init / up / upgrade / stop / status / logs / backup` 常用操作封装，安装本身不依赖它）；`.gitignore` 追加 `/.deploy/` | `.env.example`、`deploy.sh`、`.gitignore` |
 > | D9 | 新增 | 部署文档：宝塔「添加容器编排」与克隆源码构建两种安装方式、反代、备份恢复、升级、管理员与排障 | `DEPLOY.md` |
 > | D10 | 新增 | GitHub Actions 冒烟测试：每次推送校验 compose 配置（有/无 `.env`）、本地构建启动、`/install` 网页安装流程（重定向、弱口令拒绝、建号成功、`/admin/`、锁文件）、端口隔离、`./deploy.sh upgrade`、`INSTALL_MODE=auto` | `.github/workflows/compose-smoke.yml` |
 > | D11 | 修改 | README 头部：二次开发说明、全部修改内容与后续更新约定（即本节） | `README.md` |
@@ -50,6 +50,7 @@
 > |---|---|---|
 > | `v2026.1201.001-deploy.1` / 2026-12-30 | `4ad434f` | 首版脚本式 Compose 部署（`deploy.sh init` 生成 `.env`、宿主机挂载源码、builder 同步构建产物），已被 deploy.2 取代 |
 > | `v2026.1201.001-deploy.2` / 2026-12-30 | 见 main 最新提交 | 纯 Compose 安装：镜像内置完整应用、GHCR 自动发布、容器环境变量直读、bootstrap 自动迁移、`/install` 网页安装向导、宝塔编排可直接粘贴 `compose.yaml` + `.env.example`；新增修改 D1–D11（源码改动 D6、D7） |
+> | 2026-12-30 | main 后续提交 | `.env.example` 预构建镜像默认切换到南大 GHCR 镜像；补充「宝塔提示完成但编排未创建」的排障说明（镜像层下载中断时宝塔仍报完成） |
 >
 > 以下为官方原始 README。
 

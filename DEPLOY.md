@@ -17,8 +17,11 @@
 1. 打开 宝塔面板 → Docker → 容器编排 → 添加容器编排。
 2. **compose 内容**：把本仓库 `compose.yaml` 的**完整内容**粘贴进去（不是安装命令，不是 README）。
 3. **.env 内容**：把 `.env.example` 的完整内容粘贴进去；按需修改 `SITE_URL`、`HTTP_PORT`、密钥等（全部有默认值，可直接用）。
-4. 点击确定。面板会执行 `docker compose up -d` 拉取 `ghcr.io/cd1005-art/maccms11:latest` 与
-   `ghcr.io/cd1005-art/maccms11-s3-init:latest`，首次启动约 1–3 分钟（下载镜像 + 建表）。
+4. 点击确定。面板会执行 `docker compose up -d` 拉取镜像并启动，首次约 1–3 分钟（下载镜像 + 建表）。
+   `.env.example` 里的镜像地址默认是南京大学 GHCR 镜像 `ghcr.nju.edu.cn/cd1005-art/...`（国内直连
+   `ghcr.io` 容易下载中断）；海外可改回 `ghcr.io/cd1005-art/...`。
+   **注意：宝塔弹窗显示「添加容器编排完成」只代表脚本执行结束，不代表安装成功**——必须看日志里是否出现
+   `Interrupted` / `unexpected EOF` / `Error`，日志无异常且编排列表出现项目才算成功。
 5. 在服务器上验证：`curl -I http://127.0.0.1:8080/healthz` 返回 200。
 6. 打开站点（或在宝塔新建站点把域名反向代理到 `http://127.0.0.1:8080` 后访问域名），
    首页会自动跳到 **`/install`**，按网页引导设置管理员账号与口令，完成后进入 `/admin/` 登录。
@@ -174,8 +177,12 @@ docker run --rm -v maccms11_rustfs_data:/data -v "$PWD/.deploy/backups:/backup" 
 
 - **宝塔粘贴 compose 报 YAML 解析错误**：确认粘贴的是 `compose.yaml` 的完整 YAML，不是 `git clone` 等命令；
   `.env 内容`粘贴 `.env.example` 的内容（标准 `KEY=VALUE` 格式）。
-- **无法拉取 GHCR 镜像**：确认 GitHub Packages 中 `maccms11`、`maccms11-s3-init` 可见性为 Public，
-  或改用方式 B 本地构建。
+- **宝塔提示「添加容器编排完成」但列表里没有项目 / 日志出现 `Interrupted`、`unexpected EOF`**：
+  镜像层下载中断导致 `docker compose up` 失败，宝塔不会把它标成失败。`.env` 保持默认的
+  `ghcr.nju.edu.cn` 镜像地址重试即可；仍失败时 SSH 执行 `docker compose ls -a` 找到失败项目目录，
+  在该目录 `docker compose pull && docker compose up -d`，或直接改用方式 B 本地构建。
+  官方镜像 `ghcr.io/cd1005-art/maccms11` 与 `maccms11-s3-init` 均为 Public，可用
+  `docker pull` 单独验证网络。
 - **打开首页一直跳 /install**：这是未安装的正常表现；提交表单提示错误时按提示修正（口令需 8-72 位且含字母和数字）；
   若 `bootstrap` 失败（`docker compose logs bootstrap`、`./deploy.sh logs app`）。
 - **想零访问自动安装**：`.env` 设 `INSTALL_MODE=auto`、`ADMIN_USER=admin`、`ADMIN_PASSWORD=你的强口令`，
