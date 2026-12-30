@@ -24,7 +24,9 @@ ENV npm_config_registry=${NPM_REGISTRY} \
 # 直接用 npm 安装固定版本 pnpm，避免 corepack 下载签名校验受镜像/版本变动影响
 RUN npm install -g pnpm@10.32.1 --no-audit --no-fund
 WORKDIR /src/admin-ui
-COPY admin-ui/package.json admin-ui/pnpm-lock.yaml ./
+# .npmrc 必须在 pnpm install 之前就位：其中的 public-hoist-pattern 会把 core-js 提升到根
+# node_modules，源码里 import 'core-js/actual/promise/with-resolvers' 依赖它。
+COPY admin-ui/package.json admin-ui/pnpm-lock.yaml admin-ui/.npmrc ./
 RUN pnpm install --frozen-lockfile
 COPY admin-ui/ ./
 # 构建产物路径由 vite.config.ts 固定为 ../public/admin，即 /src/public/admin
