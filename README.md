@@ -22,7 +22,7 @@
 > | D9 | 新增 | 部署文档：宝塔「添加容器编排」与克隆源码构建两种安装方式、反代、备份恢复、升级、管理员与排障 | `DEPLOY.md` |
 > | D10 | 新增 | GitHub Actions 冒烟测试：每次推送校验 compose 配置（有/无 `.env`）、本地构建启动、`/install` 网页安装流程（重定向、弱口令拒绝、建号成功、`/admin/`、锁文件）、端口隔离、`./deploy.sh upgrade`、`INSTALL_MODE=auto` | `.github/workflows/compose-smoke.yml` |
 > | D11 | 修改 | README 头部：二次开发说明、全部修改内容与后续更新约定（即本节） | `README.md` |
-> | D12 | 新增 | 基础镜像副本：`.github/workflows/publish-base.yml` 把官方 MySQL 8.4 / Valkey 8 / RustFS / Alpine / Meilisearch 镜像原样复制一份到 GHCR（`maccms-mysql:8.4`、`maccms-valkey:8-alpine`、`maccms-rustfs:1.0.0-rc.5`、`maccms-alpine:3.20`、`maccms-meili:v1.10.0`）；`compose.yaml` 各基础镜像改为可被 `MYSQL_IMAGE` / `VALKEY_IMAGE` / `RUSTFS_IMAGE` / `ALPINE_IMAGE` / `MEILI_IMAGE` 覆盖，`.env.example` 默认全部指向 `ghcr.nju.edu.cn`，宝塔编排不再访问 Docker Hub / ghcr.io，一次拉齐 | `.github/workflows/publish-base.yml`、`compose.yaml`、`.env.example` |
+> | D12 | 新增 | 基础镜像副本：`.github/workflows/publish-base.yml` 把官方 MySQL 8.4 / Valkey 8 / RustFS / Alpine / Meilisearch 镜像原样复制一份到 GHCR（`maccms-base-mysql:8.4`、`maccms-base-valkey:8-alpine`、`maccms-base-rustfs:1.0.0-rc.5`、`maccms-base-alpine:3.20`、`maccms-base-meili:v1.10.0`）；`compose.yaml` 各基础镜像改为可被 `MYSQL_IMAGE` / `VALKEY_IMAGE` / `RUSTFS_IMAGE` / `ALPINE_IMAGE` / `MEILI_IMAGE` 覆盖，`.env.example` 默认全部指向 `ghcr.nju.edu.cn`，宝塔编排不再访问 Docker Hub / ghcr.io，一次拉齐 | `.github/workflows/publish-base.yml`、`compose.yaml`、`.env.example` |
 >
 > **安装方式（摘要，完整步骤见 [DEPLOY.md](DEPLOY.md)）**
 >

@@ -72,7 +72,7 @@ services:
   # 基础镜像默认用本仓库在 GHCR 的镜像副本（与官方镜像内容完全一致，只换了仓库地址）：
   # 国内服务器经 ghcr.nju.edu.cn 即可全部拉取，不依赖 Docker Hub（宝塔拉 Docker Hub 容易卡住）。
   mysql:
-    image: ${MYSQL_IMAGE:-ghcr.io/cd1005-art/maccms-mysql:8.4}
+    image: ${MYSQL_IMAGE:-ghcr.io/cd1005-art/maccms-base-mysql:8.4}
     restart: unless-stopped
     command:
       - "--bind-address=0.0.0.0"
@@ -97,7 +97,7 @@ services:
       start_period: 60s
 
   valkey:
-    image: ${VALKEY_IMAGE:-ghcr.io/cd1005-art/maccms-valkey:8-alpine}
+    image: ${VALKEY_IMAGE:-ghcr.io/cd1005-art/maccms-base-valkey:8-alpine}
     restart: unless-stopped
     command:
       - "valkey-server"
@@ -125,7 +125,7 @@ services:
 
   # RustFS 容器以 uid 10001 运行，命名卷首次挂载属主是 root：先统一属主再启动。
   rustfs-perms:
-    image: ${ALPINE_IMAGE:-ghcr.io/cd1005-art/maccms-alpine:3.20}
+    image: ${ALPINE_IMAGE:-ghcr.io/cd1005-art/maccms-base-alpine:3.20}
     restart: "no"
     user: "0:0"
     command: ["sh", "-c", "chown -R 10001:10001 /data"]
@@ -133,7 +133,7 @@ services:
       - rustfs_data:/data
 
   rustfs:
-    image: ${RUSTFS_IMAGE:-ghcr.io/cd1005-art/maccms-rustfs:1.0.0-rc.5}
+    image: ${RUSTFS_IMAGE:-ghcr.io/cd1005-art/maccms-base-rustfs:1.0.0-rc.5}
     restart: unless-stopped
     depends_on:
       rustfs-perms:
@@ -157,7 +157,7 @@ services:
   # Meilisearch 可选：在 .env 里取消 COMPOSE_PROFILES=search 的注释后随 up 启动；不启用时搜索走 MySQL。
   meili:
     profiles: ["search"]
-    image: ${MEILI_IMAGE:-ghcr.io/cd1005-art/maccms-meili:v1.10.0}
+    image: ${MEILI_IMAGE:-ghcr.io/cd1005-art/maccms-base-meili:v1.10.0}
     restart: unless-stopped
     environment:
       MEILI_MASTER_KEY: ${MEILI_MASTER_KEY:-cmsai_meili_key_change_me_2026}
