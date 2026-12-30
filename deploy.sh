@@ -6,10 +6,10 @@
 # 本脚本只是把常用操作包一层，方便在服务器上执行 init / upgrade / backup / logs：
 #   ./deploy.sh init       首次安装：准备 .env → 构建并启动 → 等待就绪（之后打开站点按 /install 引导创建管理员）
 #   ./deploy.sh up         启动（不重新构建镜像）：docker compose up -d
-#   ./deploy.sh upgrade    升级：备份数据库 → 重新构建镜像并启动（bootstrap 自动迁移）→ 健康检查
+#   ./deploy.sh upgrade    升级：备份数据库 → 重新构建镜像并启动（app 启动时自动迁移）→ 健康检查
 #   ./deploy.sh stop       停止并移除容器（保留数据卷）
 #   ./deploy.sh status     查看容器状态与 /healthz
-#   ./deploy.sh logs [服务名]  查看日志（app / bootstrap / mysql 等）
+#   ./deploy.sh logs [服务名]  查看日志（app / mysql / rustfs 等）
 #   ./deploy.sh backup     备份数据库到 .deploy/backups/（保留最近 7 份）
 set -euo pipefail
 
@@ -66,7 +66,7 @@ wait_app_healthy() {
     sleep 3
   done
   dc logs --no-color --tail 60 app >&2 || true
-  dc logs --no-color --tail 40 bootstrap >&2 || true
+  dc logs --no-color --tail 40 rustfs >&2 || true
   die "app 在 180 秒内没有就绪（最后状态：${status:-未知}），上面是最后的日志"
 }
 
@@ -153,7 +153,7 @@ do_upgrade() {
   wait_service_healthy mysql
   wait_service_healthy rustfs
   backup_database
-  say "重新构建镜像并启动（bootstrap 自动执行迁移与清理缓存）"
+  say "重新构建镜像并启动（app 容器启动时自动执行迁移与清理缓存）"
   dc up -d --build
   wait_app_healthy
   check_health

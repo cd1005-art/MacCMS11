@@ -4,12 +4,14 @@
 #   1. 可直接粘贴到宝塔「添加容器编排」（compose 内容 + .env 内容）：只引用已发布的
 #      GHCR 镜像，不依赖宿主机源码目录、构建上下文或宿主机上的任何文件。
 #   2. 克隆源码后执行 `docker compose up -d --build` 也可一键安装（同目录的
-#      compose.override.yaml 会自动合并，为 app / s3-init 加上本地 build 配置）。
+#      compose.override.yaml 会自动合并，为 app 加上本地 build 配置）。
 #   3. 独立 bridge 网络：MySQL 8.4 / Valkey 8 / RustFS / 可选 Meilisearch 只在容器网络内可达，
 #      不占用宿主机 3306 / 6379 / 7700 / 9000 端口，可与宝塔里其他版本的数据库站点共存。
 #   4. 只发布网站端口（默认 127.0.0.1:8080），不申请 HTTPS 证书；TLS 由宝塔站点或宿主机 Nginx 反代终止。
-#   5. 初始化全自动：bootstrap 容器负责建表/迁移/清缓存；默认 INSTALL_MODE=web 时，
-#      打开站点会进入 /install 网页引导创建后台管理员；INSTALL_MODE=auto 则由容器自动创建管理员。
+#   5. 初始化全自动：app 容器启动时先建对象存储 bucket、建表/迁移/清缓存，再启动服务；
+#      默认 INSTALL_MODE=web 时，打开站点会进入 /install 网页引导创建后台管理员；
+#      INSTALL_MODE=auto 则由容器自动创建管理员。
+#   6. 没有一次性初始化容器：所有服务都是常驻进程，编排详情里每个容器都显示「运行中」。
 #
 # 所有变量在 .env（参考 .env.example），全部有默认值，直接 `docker compose up -d` 也能启动。
 # 详细说明见 DEPLOY.md。
@@ -33,8 +35,9 @@ x-app-env: &app-env
   CACHE_PASSWORD: ""
   LANG_DEFAULT: zh-Hans
   FILESYSTEM_DRIVER: s3
-  FILESYSTEM_S3_KEY: ${RUSTFS_APP_KEY:-cmsaiapp_change_me}
-  FILESYSTEM_S3_SECRET: ${RUSTFS_APP_SECRET:-cmsai_rustfs_app_secret_change_me}
+  # 应用直接用 RustFS 根凭据读写对象存储（bucket 与匿名只读策略由 app 启动脚本自动初始化）
+  FILESYSTEM_S3_KEY: ${RUSTFS_ROOT_KEY:-cmsai_rustfs_root_key_change_me}
+  FILESYSTEM_S3_SECRET: ${RUSTFS_ROOT_SECRET:-cmsai_rustfs_root_secret_change_me}
   FILESYSTEM_S3_REGION: us-east-1
   FILESYSTEM_S3_BUCKET: cmsai
   FILESYSTEM_S3_ENDPOINT: http://rustfs:9000
@@ -62,10 +65,8 @@ x-worker: &worker
       condition: service_healthy
     valkey:
       condition: service_healthy
-    s3-init:
-      condition: service_completed_successfully
-    bootstrap:
-      condition: service_completed_successfully
+    app:
+      condition: service_healthy
 
 services:
   # ---------------------------------------------------------------- 基础服务（仅容器网络内可达）
@@ -123,21 +124,12 @@ services:
       timeout: 5s
       retries: 5
 
-  # RustFS 容器以 uid 10001 运行，命名卷首次挂载属主是 root：先统一属主再启动。
-  rustfs-perms:
-    image: ${ALPINE_IMAGE:-ghcr.io/cd1005-art/maccms-base-alpine:3.20}
-    restart: "no"
-    user: "0:0"
-    command: ["sh", "-c", "chown -R 10001:10001 /data"]
-    volumes:
-      - rustfs_data:/data
-
+  # 以 root 直接运行：命名卷首次挂载时属主是 root，省掉单独的一次性 chown 容器
+  # （否则该容器执行完即退出，宝塔编排会把它标成「已停止」并误判整个项目未运行）。
   rustfs:
     image: ${RUSTFS_IMAGE:-ghcr.io/cd1005-art/maccms-base-rustfs:1.0.0-rc.5}
     restart: unless-stopped
-    depends_on:
-      rustfs-perms:
-        condition: service_completed_successfully
+    user: "0:0"
     environment:
       RUSTFS_ACCESS_KEY: ${RUSTFS_ROOT_KEY:-cmsai_rustfs_root_key_change_me}
       RUSTFS_SECRET_KEY: ${RUSTFS_ROOT_SECRET:-cmsai_rustfs_root_secret_change_me}
@@ -174,71 +166,39 @@ services:
       retries: 5
       start_period: 20s
 
-  # ---------------------------------------------------------------- 一次性初始化任务
-  # 初始化对象存储：建 bucket、匿名只读策略、应用专用账号（复用官方 docker/s3-init.py，幂等）。
-  s3-init:
-    image: ${MACCMS_S3_INIT_IMAGE:-ghcr.io/cd1005-art/maccms11-s3-init:latest}
-    restart: "no"
-    depends_on:
-      rustfs:
-        condition: service_healthy
-    environment:
-      S3_ENDPOINT: rustfs:9000
-      S3_BUCKET: cmsai
-      S3_ROOT_KEY: ${RUSTFS_ROOT_KEY:-cmsai_rustfs_root_key_change_me}
-      S3_ROOT_SECRET: ${RUSTFS_ROOT_SECRET:-cmsai_rustfs_root_secret_change_me}
-      S3_APP_KEY: ${RUSTFS_APP_KEY:-cmsaiapp_change_me}
-      S3_APP_SECRET: ${RUSTFS_APP_SECRET:-cmsai_rustfs_app_secret_change_me}
-
-  # 建表、补跑插件迁移、清缓存、按 INSTALL_MODE 决定是否自动创建首位管理员。
-  bootstrap:
-    <<: *app
-    restart: "no"
-    healthcheck:
-      disable: true
-    entrypoint: ["/usr/local/bin/bootstrap.sh"]
-    environment:
-      <<: *app-env
-      INSTALL_MODE: ${INSTALL_MODE:-web}
-      ADMIN_USER: ${ADMIN_USER:-admin}
-      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
-    depends_on:
-      mysql:
-        condition: service_healthy
-      valkey:
-        condition: service_healthy
-
   # ---------------------------------------------------------------- 应用
+  # 启动脚本（/usr/local/bin/entrypoint.sh）先完成全部初始化再拉起 FrankenPHP：
+  #   初始化对象存储（建 bucket + 匿名只读策略）→ migrate:run → plugin:migrate → 清缓存刷新配置版本 →
+  #   按 INSTALL_MODE 决定是否自动创建首位管理员 → 每分钟采样资源 + FrankenPHP。
+  # 这些步骤原本放在一次性容器 s3-init / bootstrap 里，它们执行完就退出，宝塔编排会把整个项目标成「已停止」，
+  # 所以全部并入 app 容器启动流程（仍然幂等，每次启动/升级都会执行）。
   app:
     <<: *app
     ports:
       - "${BIND_ADDR:-127.0.0.1}:${HTTP_PORT:-8080}:80"
-    entrypoint: ["sh", "-c"]
-    # 与官方一致：每分钟采样本节点资源，再启动 FrankenPHP（classic 模式，Caddy + PHP 同一进程）。
-    command:
-      - |
-        ( while true; do php /srv/cmsai/think metric:sample-resources || true; sleep 60; done ) &
-        exec frankenphp run --config /etc/frankenphp/Caddyfile --adapter caddyfile
+    entrypoint: ["/usr/local/bin/entrypoint.sh"]
     environment:
       <<: *app-env
       NODE_ROLE: web
       # SSE 连接上限，必须小于 Caddyfile 的 num_threads（96），给普通页面留线程。
       PHP_SSE_POOL_MAX_CONNECTIONS: "60"
+      INSTALL_MODE: ${INSTALL_MODE:-web}
+      ADMIN_USER: ${ADMIN_USER:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
     healthcheck:
       test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:80/healthz"]
       interval: 10s
       timeout: 5s
-      retries: 5
-      start_period: 30s
+      retries: 10
+      # 启动时要先跑迁移与对象存储初始化，给足首次启动时间
+      start_period: 90s
     depends_on:
       mysql:
         condition: service_healthy
       valkey:
         condition: service_healthy
-      s3-init:
-        condition: service_completed_successfully
-      bootstrap:
-        condition: service_completed_successfully
+      rustfs:
+        condition: service_healthy
 
   # ---------------------------------------------------------------- 后台常驻进程（与官方 workers.yml 同命令）
   queue:

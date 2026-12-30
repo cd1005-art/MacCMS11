@@ -9,11 +9,3 @@ services:
         BUILD_VERSION: ${BUILD_VERSION:-dev}
         NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmmirror.com}
         COMPOSER_MIRROR: ${COMPOSER_MIRROR:-https://mirrors.aliyun.com/composer/}
-
-  s3-init:
-    build:
-      context: .
-      dockerfile: deploy/s3-init/Dockerfile
-      args:
-        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://mirrors.aliyun.com/pypi/simple/}
-        PIP_TRUSTED_HOST: ${PIP_TRUSTED_HOST:-mirrors.aliyun.com}

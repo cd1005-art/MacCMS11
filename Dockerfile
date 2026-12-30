@@ -5,7 +5,7 @@
 #   admin-ui  node:22 构建后台单页应用到 public/admin
 #   vendor    php-base + composer 安装生产依赖（无 dev 依赖）
 #   app       FrankenPHP + 完整可运行代码（vendor / public/admin / Twig 预编译缓存 /
-#             契约文件 / 版本号 / 完整性清单全部在镜像内），外加 Caddyfile、php.ini、bootstrap 脚本
+#             契约文件 / 版本号 / 完整性清单全部在镜像内），外加 Caddyfile、php.ini、启动与对象存储初始化脚本
 #
 # 运行时不再挂载宿主机源码目录：代码在镜像里，只有 /srv/cmsai/runtime 用命名卷持久化，
 # 上传文件存对象存储（RustFS），与官方「无状态节点」设计一致。
@@ -70,7 +70,8 @@ COPY docker/common/php/php.ini /usr/local/etc/php/conf.d/zz-app.ini
 # 让 ThinkPHP 的 Env 直接读取容器环境变量（Env::__construct 读取 $_ENV），
 # 容器内不再需要 .env 文件，配置全部由 compose 的 environment 注入。
 COPY deploy/php/zz-env.ini /usr/local/etc/php/conf.d/zz-env.ini
-COPY deploy/bin/bootstrap.sh /usr/local/bin/bootstrap.sh
-RUN chmod +x /usr/local/bin/bootstrap.sh
+COPY deploy/bin/entrypoint.sh /usr/local/bin/entrypoint.sh
+COPY deploy/bin/s3-init.php /usr/local/bin/s3-init.php
+RUN chmod +x /usr/local/bin/entrypoint.sh
 
 WORKDIR /srv/cmsai

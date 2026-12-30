@@ -2,7 +2,6 @@ name: publish-image
 
 # 推送 main / 版本 tag 时构建并发布预构建镜像到 GHCR：
 #   ghcr.io/cd1005-art/maccms11:latest（含 :<短提交号>）
-#   ghcr.io/cd1005-art/maccms11-s3-init:latest（含 :<短提交号>）
 # 供 compose.yaml 直接拉取（宝塔「添加容器编排」粘贴 compose 内容即可安装）。
 on:
   push:
@@ -56,16 +55,3 @@ jobs:
           tags: |
             ghcr.io/cd1005-art/maccms11:latest
             ghcr.io/cd1005-art/maccms11:${{ steps.meta.outputs.short }}
-
-      - name: Build and push s3-init image
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: ./deploy/s3-init/Dockerfile
-          push: true
-          build-args: |
-            PIP_INDEX_URL=https://pypi.org/simple
-            PIP_TRUSTED_HOST=pypi.org
-          tags: |
-            ghcr.io/cd1005-art/maccms11-s3-init:latest
-            ghcr.io/cd1005-art/maccms11-s3-init:${{ steps.meta.outputs.short }}

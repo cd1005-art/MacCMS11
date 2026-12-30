@@ -12,17 +12,18 @@
 > | 编号 | 类型 | 修改内容 | 涉及文件 |
 > |---|---|---|---|
 > | D1 | 新增 | Compose 编排：独立 bridge 网络，MySQL 8.4 / Valkey 8 / RustFS / 可选 Meilisearch 仅容器网络内可达，不占用宿主机 3306 / 6379 / 7700 / 9000 端口；配置改为容器启动参数，不挂载任何宿主机配置文件；只持久化命名卷（含 `app_runtime`），网站只发布 `${BIND_ADDR}:${HTTP_PORT}`（默认 `127.0.0.1:8080`） | `compose.yaml` |
-> | D2 | 新增 | 应用镜像多阶段构建：Node 22 构建 admin-ui、Composer 安装生产依赖、FrankenPHP 运行时把完整应用（vendor / public/admin / Twig 预编译缓存 / 契约 / VERSION / 完整性清单）、纯 HTTP Caddy 配置、php.ini、bootstrap 脚本全部打入镜像；`compose.override.yaml` 让克隆源码后 `docker compose up -d --build` 自动合并 build 配置；`publish-image` 工作流在推送 main/tag 时发布 `ghcr.io/cd1005-art/maccms11` 与 `ghcr.io/cd1005-art/maccms11-s3-init` 预构建镜像 | `Dockerfile`、`compose.override.yaml`、`deploy/s3-init/Dockerfile`、`.dockerignore`、`.github/workflows/publish-image.yml` |
+> | D2 | 新增 | 应用镜像多阶段构建：Node 22 构建 admin-ui、Composer 安装生产依赖、FrankenPHP 运行时把完整应用（vendor / public/admin / Twig 预编译缓存 / 契约 / VERSION / 完整性清单）、纯 HTTP Caddy 配置、php.ini、启动脚本全部打入镜像；`compose.override.yaml` 让克隆源码后 `docker compose up -d --build` 自动合并 build 配置；`publish-image` 工作流在推送 main/tag 时发布 `ghcr.io/cd1005-art/maccms11` 预构建镜像 | `Dockerfile`、`compose.override.yaml`、`.dockerignore`、`.github/workflows/publish-image.yml` |
 > | D3 | 新增 | 纯 HTTP 的 Caddy 配置（站点地址 `:80`、关闭自动 HTTPS、对象存储上游改为 `rustfs:9000`、访问日志输出到 stdout），TLS 由宝塔站点或宿主机 Nginx 反向代理终止 | `deploy/frankenphp/Caddyfile`、`deploy/frankenphp/sites/cmsai.caddy` |
 > | D4 | 修改 | 容器环境变量直读：`variables_order = "EGPCS"` 让 ThinkPHP `Env` 构造时读取的 `$_ENV` 包含容器环境变量，配置全部由 compose `environment` 注入，容器内不再需要 `.env` 文件 | `deploy/php/zz-env.ini`、`compose.yaml` |
-> | D5 | 新增 | 初始化任务：`bootstrap` 容器每次启动自动 `migrate:run`、`plugin:migrate`、`clear`、`config:cache-bump`、`cache:bump-shapes`；`INSTALL_MODE=web`（默认）不建管理员、由 `/install` 网页引导创建，`INSTALL_MODE=auto` 用 `ADMIN_USER` + `ADMIN_PASSWORD` 自动创建（口令为空则随机生成并打印一次） | `deploy/bin/bootstrap.sh`、`compose.yaml` |
+> | D5 | 修改 | 启动初始化任务（现已并入 app 容器，见 D13）：`migrate:run`、`plugin:migrate`、`clear`、`config:cache-bump`、`cache:bump-shapes`；`INSTALL_MODE=web`（默认）不建管理员、由 `/install` 网页引导创建，`INSTALL_MODE=auto` 用 `ADMIN_USER` + `ADMIN_PASSWORD` 自动创建（口令为空则随机生成并打印一次） | `deploy/bin/entrypoint.sh`、`compose.yaml` |
 > | D6 | 修改（源码） | 新增首次安装网页向导与安装门卫：`GET/POST /install` 表单创建超级管理员（复用官方 `AdminBootstrapService::createSuperAdmin` 的校验与审计），成功后写 `runtime/install.lock`；未安装时前台与后台入口 302 到 `/install`、后台接口返回 503；`XssInputFilter` 对 `/install` 精确路径免清洗（同 `database/sql`、支付回调的既有豁免做法） | `app/web/controller/Install.php`（新增）、`app/web/route/route.php`、`app/common/middleware/InstallGate.php`（新增）、`app/admin/middleware/InstallGate.php`（新增）、`app/web/middleware.php`、`app/admin/middleware.php`、`app/common/middleware/XssInputFilter.php` |
 > | D7 | 修改（源码） | 上传地址派生：`FILESYSTEM_S3_URL` 未显式配置时用 `SITE_URL` 自动拼出 `<SITE_URL>/storage`，compose 只需配置一个 `SITE_URL` | `config/filesystem.php` |
 > | D8 | 新增 | Compose 参数模板与维护脚本：`.env.example`（全部参数带默认值，不建 `.env` 也能启动；预构建镜像默认使用南京大学 GHCR 镜像 `ghcr.nju.edu.cn/cd1005-art/...` 规避国内直连 ghcr.io 下载中断，可改回官方地址或固定版本标签）；`deploy.sh`（`init / up / upgrade / stop / status / logs / backup` 常用操作封装，安装本身不依赖它）；`.gitignore` 追加 `/.deploy/` | `.env.example`、`deploy.sh`、`.gitignore` |
 > | D9 | 新增 | 部署文档：宝塔「添加容器编排」与克隆源码构建两种安装方式、反代、备份恢复、升级、管理员与排障 | `DEPLOY.md` |
 > | D10 | 新增 | GitHub Actions 冒烟测试：每次推送校验 compose 配置（有/无 `.env`）、本地构建启动、`/install` 网页安装流程（重定向、弱口令拒绝、建号成功、`/admin/`、锁文件）、端口隔离、`./deploy.sh upgrade`、`INSTALL_MODE=auto` | `.github/workflows/compose-smoke.yml` |
 > | D11 | 修改 | README 头部：二次开发说明、全部修改内容与后续更新约定（即本节） | `README.md` |
-> | D12 | 新增 | 基础镜像副本：`.github/workflows/publish-base.yml` 把官方 MySQL 8.4 / Valkey 8 / RustFS / Alpine / Meilisearch 镜像原样复制一份到 GHCR（`maccms-base-mysql:8.4`、`maccms-base-valkey:8-alpine`、`maccms-base-rustfs:1.0.0-rc.5`、`maccms-base-alpine:3.20`、`maccms-base-meili:v1.10.0`）；`compose.yaml` 各基础镜像改为可被 `MYSQL_IMAGE` / `VALKEY_IMAGE` / `RUSTFS_IMAGE` / `ALPINE_IMAGE` / `MEILI_IMAGE` 覆盖，`.env.example` 默认全部指向 `ghcr.nju.edu.cn`，宝塔编排不再访问 Docker Hub / ghcr.io，一次拉齐 | `.github/workflows/publish-base.yml`、`compose.yaml`、`.env.example` |
+> | D12 | 新增 | 基础镜像副本：`.github/workflows/publish-base.yml` 把官方 MySQL 8.4 / Valkey 8 / RustFS / Alpine / Meilisearch 镜像原样复制一份到 GHCR（`maccms-base-mysql:8.4`、`maccms-base-valkey:8-alpine`、`maccms-base-rustfs:1.0.0-rc.5`、`maccms-base-alpine:3.20`、`maccms-base-meili:v1.10.0`）；`compose.yaml` 各基础镜像改为可被 `MYSQL_IMAGE` / `VALKEY_IMAGE` / `RUSTFS_IMAGE` / `MEILI_IMAGE` 覆盖，`.env.example` 默认全部指向 `ghcr.nju.edu.cn`，宝塔编排不再访问 Docker Hub / ghcr.io，一次拉齐 | `.github/workflows/publish-base.yml`、`compose.yaml`、`.env.example` |
+> | D13 | 修改 | 消除「已停止」误判：删除三个一次性容器服务 `rustfs-perms` / `s3-init` / `bootstrap`，编排里只剩常驻进程 —— RustFS 改为直接以 root 运行（`user: "0:0"`）省掉 chown 容器；bucket 与匿名只读策略改由 app 容器启动脚本里的 `s3-init.php`（PHP + 已随 vendor 安装的 AWS SDK）初始化；迁移/插件迁移/清缓存/自动建管理员全部并入 `deploy/bin/entrypoint.sh`，完成后 exec FrankenPHP。应用改用 `RUSTFS_ROOT_KEY` / `RUSTFS_ROOT_SECRET` 读写对象存储（不再建应用专用账号），workers 的依赖由 bootstrap/s3-init 改为 `app: service_healthy`；移除 `maccms11-s3-init` 镜像与相关构建、`ALPINE_IMAGE` / `MACCMS_S3_INIT_IMAGE` / `RUSTFS_APP_*` 变量；CI 冒烟测试新增「所有容器均为 running」断言 | `compose.yaml`、`compose.override.yaml`、`Dockerfile`、`deploy/bin/entrypoint.sh`（新增）、`deploy/bin/s3-init.php`（新增）、`.env.example`、`deploy.sh`、`DEPLOY.md`、`.github/workflows/compose-smoke.yml`、`.github/workflows/publish-image.yml` |
 >
 > **安装方式（摘要，完整步骤见 [DEPLOY.md](DEPLOY.md)）**
 >
@@ -53,6 +54,7 @@
 > | `v2026.1201.001-deploy.2` / 2026-12-30 | 见 main 最新提交 | 纯 Compose 安装：镜像内置完整应用、GHCR 自动发布、容器环境变量直读、bootstrap 自动迁移、`/install` 网页安装向导、宝塔编排可直接粘贴 `compose.yaml` + `.env.example`；新增修改 D1–D11（源码改动 D6、D7） |
 > | 2026-12-30 | main 后续提交 | `.env.example` 预构建镜像默认切换到南大 GHCR 镜像；补充「宝塔提示完成但编排未创建」的排障说明（镜像层下载中断时宝塔仍报完成） |
 > | 2026-12-30 | main 后续提交 | D12：基础镜像复制到 GHCR，编排默认全部走 `ghcr.nju.edu.cn`（不再拉 Docker Hub，解决宝塔编排卡住不动）；DEPLOY.md 排障同步更新 |
+> | 2026-12-31 | main 后续提交 | D13：删除 `rustfs-perms` / `s3-init` / `bootstrap` 三个一次性容器，初始化并入 app 容器启动流程，宝塔编排不再显示「已停止」；RustFS 以 root 运行，应用改用根凭据访问对象存储 |
 >
 > 以下为官方原始 README。
 
