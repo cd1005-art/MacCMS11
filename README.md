@@ -22,6 +22,7 @@
 > | D9 | 新增 | 部署文档：宝塔「添加容器编排」与克隆源码构建两种安装方式、反代、备份恢复、升级、管理员与排障 | `DEPLOY.md` |
 > | D10 | 新增 | GitHub Actions 冒烟测试：每次推送校验 compose 配置（有/无 `.env`）、本地构建启动、`/install` 网页安装流程（重定向、弱口令拒绝、建号成功、`/admin/`、锁文件）、端口隔离、`./deploy.sh upgrade`、`INSTALL_MODE=auto` | `.github/workflows/compose-smoke.yml` |
 > | D11 | 修改 | README 头部：二次开发说明、全部修改内容与后续更新约定（即本节） | `README.md` |
+> | D12 | 新增 | 基础镜像副本：`.github/workflows/publish-base.yml` 把官方 MySQL 8.4 / Valkey 8 / RustFS / Alpine / Meilisearch 镜像原样复制一份到 GHCR（`maccms-mysql:8.4`、`maccms-valkey:8-alpine`、`maccms-rustfs:1.0.0-rc.5`、`maccms-alpine:3.20`、`maccms-meili:v1.10.0`）；`compose.yaml` 各基础镜像改为可被 `MYSQL_IMAGE` / `VALKEY_IMAGE` / `RUSTFS_IMAGE` / `ALPINE_IMAGE` / `MEILI_IMAGE` 覆盖，`.env.example` 默认全部指向 `ghcr.nju.edu.cn`，宝塔编排不再访问 Docker Hub / ghcr.io，一次拉齐 | `.github/workflows/publish-base.yml`、`compose.yaml`、`.env.example` |
 >
 > **安装方式（摘要，完整步骤见 [DEPLOY.md](DEPLOY.md)）**
 >
@@ -51,6 +52,7 @@
 > | `v2026.1201.001-deploy.1` / 2026-12-30 | `4ad434f` | 首版脚本式 Compose 部署（`deploy.sh init` 生成 `.env`、宿主机挂载源码、builder 同步构建产物），已被 deploy.2 取代 |
 > | `v2026.1201.001-deploy.2` / 2026-12-30 | 见 main 最新提交 | 纯 Compose 安装：镜像内置完整应用、GHCR 自动发布、容器环境变量直读、bootstrap 自动迁移、`/install` 网页安装向导、宝塔编排可直接粘贴 `compose.yaml` + `.env.example`；新增修改 D1–D11（源码改动 D6、D7） |
 > | 2026-12-30 | main 后续提交 | `.env.example` 预构建镜像默认切换到南大 GHCR 镜像；补充「宝塔提示完成但编排未创建」的排障说明（镜像层下载中断时宝塔仍报完成） |
+> | 2026-12-30 | main 后续提交 | D12：基础镜像复制到 GHCR，编排默认全部走 `ghcr.nju.edu.cn`（不再拉 Docker Hub，解决宝塔编排卡住不动）；DEPLOY.md 排障同步更新 |
 >
 > 以下为官方原始 README。
 

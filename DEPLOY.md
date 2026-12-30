@@ -18,17 +18,21 @@
 2. **compose 内容**：把本仓库 `compose.yaml` 的**完整内容**粘贴进去（不是安装命令，不是 README）。
 3. **.env 内容**：把 `.env.example` 的完整内容粘贴进去；按需修改 `SITE_URL`、`HTTP_PORT`、密钥等（全部有默认值，可直接用）。
 4. 点击确定。面板会执行 `docker compose up -d` 拉取镜像并启动，首次约 1–3 分钟（下载镜像 + 建表）。
-   `.env.example` 里的镜像地址默认是南京大学 GHCR 镜像 `ghcr.nju.edu.cn/cd1005-art/...`（国内直连
-   `ghcr.io` 容易下载中断）；海外可改回 `ghcr.io/cd1005-art/...`。
+   `.env.example` 里的**全部镜像地址**默认都是南京大学 GHCR 镜像 `ghcr.nju.edu.cn/cd1005-art/...`——
+   包括应用镜像、对象存储初始化镜像，以及在 GHCR 上保存的基础镜像副本（`maccms-mysql:8.4`、
+   `maccms-valkey:8-alpine`、`maccms-rustfs:1.0.0-rc.5`、`maccms-alpine:3.20`、`maccms-meili:v1.10.0`，
+   内容与官方镜像完全一致，只是换了仓库地址），因此**不再访问 Docker Hub / ghcr.io**，国内服务器也能一次拉齐。
+   海外可把 `ghcr.nju.edu.cn` 换回 `ghcr.io`（基础镜像也可换回 `mysql:8.4`、`valkey/valkey:8-alpine` 等官方地址）。
    **注意：宝塔弹窗显示「添加容器编排完成」只代表脚本执行结束，不代表安装成功**——必须看日志里是否出现
    `Interrupted` / `unexpected EOF` / `Error`，日志无异常且编排列表出现项目才算成功。
 5. 在服务器上验证：`curl -I http://127.0.0.1:8080/healthz` 返回 200。
 6. 打开站点（或在宝塔新建站点把域名反向代理到 `http://127.0.0.1:8080` 后访问域名），
    首页会自动跳到 **`/install`**，按网页引导设置管理员账号与口令，完成后进入 `/admin/` 登录。
 
-> 镜像仓库为 `ghcr.io`，若面板拉取失败：先确认镜像包可见性为 Public（GitHub → 头像 → Your packages →
-> maccms11 → Package settings → Change visibility → Public）；或在服务器执行
-> `docker login ghcr.io` 后重试；国内服务器拉取 GHCR 慢时，优先改用方式 B 在本地构建。
+> 镜像包（`maccms11`、`maccms11-s3-init`、`maccms-mysql`、`maccms-valkey`、`maccms-rustfs`、`maccms-alpine`、
+> `maccms-meili`）均为 Public，匿名可拉。若某次拉取失败：先确认可见性（GitHub → 头像 → Your packages →
+> 对应包 → Package settings → Change visibility → Public），或在服务器 `docker login ghcr.io` 后重试；
+> 仍然失败时改用方式 B 在本地构建。
 
 ### 方式 B：克隆源码，本地构建（一条 compose 命令）
 
@@ -177,18 +181,21 @@ docker run --rm -v maccms11_rustfs_data:/data -v "$PWD/.deploy/backups:/backup" 
 
 - **宝塔粘贴 compose 报 YAML 解析错误**：确认粘贴的是 `compose.yaml` 的完整 YAML，不是 `git clone` 等命令；
   `.env 内容`粘贴 `.env.example` 的内容（标准 `KEY=VALUE` 格式）。
-- **宝塔提示「添加容器编排完成」但列表里没有项目 / 日志出现 `Interrupted`、`unexpected EOF`**：
-  镜像层下载中断导致 `docker compose up` 失败，宝塔不会把它标成失败。`.env` 保持默认的
-  `ghcr.nju.edu.cn` 镜像地址重试即可；仍失败时 SSH 执行 `docker compose ls -a` 找到失败项目目录，
+- **宝塔提示「添加容器编排完成」但列表里没有项目 / 日志出现 `Interrupted`、`unexpected EOF`、一直卡着不动**：
+  镜像层下载中断导致 `docker compose up` 失败，宝塔不会把它标成失败。确认 `.env 内容`是当前版
+  `.env.example`（全部镜像都在 `ghcr.nju.edu.cn`，含基础镜像副本 `MYSQL_IMAGE` / `VALKEY_IMAGE` /
+  `RUSTFS_IMAGE` / `ALPINE_IMAGE` / `MEILI_IMAGE`），旧版 `.env` 里缺这些变量时会回退到 Docker Hub 拉取，卡住就是这里；
+  删掉旧编排后重新粘贴 compose 与 `.env` 重试。仍失败时 SSH 执行 `docker compose ls -a` 找到失败项目目录，
   在该目录 `docker compose pull && docker compose up -d`，或直接改用方式 B 本地构建。
-  官方镜像 `ghcr.io/cd1005-art/maccms11` 与 `maccms11-s3-init` 均为 Public，可用
-  `docker pull` 单独验证网络。
+  全部镜像均为 Public，可用 `docker pull` 单独验证网络。
 - **打开首页一直跳 /install**：这是未安装的正常表现；提交表单提示错误时按提示修正（口令需 8-72 位且含字母和数字）；
   若 `bootstrap` 失败（`docker compose logs bootstrap`、`./deploy.sh logs app`）。
 - **想零访问自动安装**：`.env` 设 `INSTALL_MODE=auto`、`ADMIN_USER=admin`、`ADMIN_PASSWORD=你的强口令`，
   清空数据卷后重新 `up`（或首次启动前设置）。
 - **端口 8080 被占用**：改 `.env` 的 `HTTP_PORT` 后重新应用编排；宝塔反代目标端口同步修改。
-- **Docker Hub 拉基础镜像慢**：配置 `/etc/docker/daemon.json` 的 `registry-mirrors` 后 `systemctl restart docker`；
+- **Docker Hub 拉基础镜像慢**：编排默认已改用 GHCR 上的基础镜像副本（经 `ghcr.nju.edu.cn` 拉取），不依赖 Docker Hub；
+  方式 B 构建镜像时需要拉 `dunglas/frankenphp`、`node:22-bookworm`、`composer:2`、`python:3.12-slim`，这些来自 Docker Hub，
+  请配置 `/etc/docker/daemon.json` 的 `registry-mirrors` 后 `systemctl restart docker`；
   方式 B 构建依赖默认走国内镜像，可在 `.env` 覆盖 `NPM_REGISTRY` / `COMPOSER_MIRROR` / `PIP_INDEX_URL`。
 - **SELinux**：方式 B 使用命名卷无宿主机目录挂载，不涉及 `:z` 标签；如仍异常可检查 `getenforce`。
 - **主题与插件**：`kanju`、`lulu` 主题需同时启用 `kanjutheme`、`lulutheme` 插件；v10 的模板与插件不能直接用于 v11。

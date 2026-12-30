@@ -1,0 +1,50 @@
+name: publish-base
+
+# 把本项目用到的基础镜像（MySQL / Valkey / RustFS / Alpine / Meilisearch）复制一份到 GHCR，
+# 命名 maccms-*：国内服务器经 ghcr.nju.edu.cn 镜像即可全部拉取，不再依赖 Docker Hub
+# （宝塔编排拉 Docker Hub 经常卡住或中断）。原镜像内容不做任何修改，只换仓库地址。
+# 目标包已存在则跳过，重复推送不会重新搬运。
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/publish-base.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Login to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Copy base images into GHCR
+        run: |
+          set -euo pipefail
+          while read -r src dst; do
+            [ -n "$src" ] || continue
+            target="ghcr.io/cd1005-art/${dst}"
+            if docker buildx imagetools inspect "$target" >/dev/null 2>&1; then
+              echo "skip ${dst} (already exists)"
+              continue
+            fi
+            echo "copy ${src} -> ${target}"
+            docker buildx imagetools create --tag "$target" "$src"
+          done <<'EOF'
+          mysql:8.4 maccms-mysql:8.4
+          valkey/valkey:8-alpine maccms-valkey:8-alpine
+          rustfs/rustfs:1.0.0-rc.5 maccms-rustfs:1.0.0-rc.5
+          alpine:3.20 maccms-alpine:3.20
+          getmeili/meilisearch:v1.10.0 maccms-meili:v1.10.0
+          EOF
