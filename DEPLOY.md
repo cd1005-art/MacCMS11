@@ -203,11 +203,6 @@ docker run --rm -v maccms11_rustfs_data:/data -v "$PWD/.deploy/backups:/backup" 
   编排里每个容器都是常驻进程。已有部署要改用新版：宝塔里删掉旧编排（**不要勾选删除数据卷**），
   重新粘贴新版 `compose.yaml` 与 `.env.example` 内容创建编排即可，数据卷 `maccms11_*` 里的数据库、
   对象存储与管理员账号全部保留。
-- **app 容器报 `entrypoint.sh: no such file or directory` / 启动即退出**：宿主机缓存了旧版 `maccms11` 镜像
-  （旧镜像里还是 `bootstrap.sh`，没有 `entrypoint.sh`），`docker compose up` 复用了它而不是拉新镜像。
-  处理：SSH 执行 `docker compose pull && docker compose up -d`（宝塔里点「更新镜像」再「重建」），
-  或 `docker rmi ghcr.nju.edu.cn/cd1005-art/maccms11:latest` 后重新 `up`。
-  预防：`.env` 里把 `MACCMS_IMAGE` 固定到短提交号标签（如 `:5604e0d`）而不是可变的 `:latest`。
 - **端口 8080 被占用**：改 `.env` 的 `HTTP_PORT` 后重新应用编排；宝塔反代目标端口同步修改。
 - **Docker Hub 拉基础镜像慢**：编排默认已改用 GHCR 上的基础镜像副本（经 `ghcr.nju.edu.cn` 拉取），不依赖 Docker Hub；
   方式 B 构建镜像时需要拉 `dunglas/frankenphp`、`node:22-bookworm`、`composer:2`，这些来自 Docker Hub，
